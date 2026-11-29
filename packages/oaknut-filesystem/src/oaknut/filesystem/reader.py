@@ -11,7 +11,8 @@ recursive identifier can hand each filesystem just its own slice.
 from __future__ import annotations
 
 import mmap
-from contextlib import suppress
+import weakref
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Union
 
@@ -46,6 +47,7 @@ class ImageReader:
         writable: bool = False,
         decoded: DecodedImage | None = None,
         _closeables=(),
+        _lent: "list[weakref.ref[memoryview]] | None" = None,
     ):
         self._decoded = decoded
         self._data = data
@@ -54,6 +56,11 @@ class ImageReader:
         self._suffix = suffix.lower() if suffix else None
         self._writable = writable
         self._closeables = tuple(_closeables)
+        # Weak references to the views buffer() has lent out, shared with
+        # every window onto the same backing, so the owner can revoke them
+        # on close. (Weak, so a view its borrower dropped is not kept; a
+        # list, as a writable memoryview is unhashable.)
+        self._lent: list[weakref.ref[memoryview]] = [] if _lent is None else _lent
 
     @property
     def size(self) -> int:
@@ -119,12 +126,20 @@ class ImageReader:
         """A buffer over this region for the underlying filesystem class.
 
         On a writable reader this is a *live* window onto the backing
-        store, so mutations the filesystem makes reach the file. On a
-        read-only reader it is a private copy, so a stray write cannot
-        corrupt a shared (possibly read-only-mapped) backing.
+        store, so mutations the filesystem makes reach the file. It is
+        lent, not given: the borrower should release it when done (a
+        mount does so on ``close()``), and closing the reader that owns
+        the backing revokes it regardless, after which using it raises
+        ``ValueError``. Slices the borrower cuts from it are its own to
+        release. On a read-only reader it is a private copy, so a stray
+        write cannot corrupt a shared (possibly read-only-mapped) backing.
         """
         if self._writable:
-            return memoryview(self._data)[self._base : self._base + self._length]
+            with memoryview(self._data) as whole:
+                view = whole[self._base : self._base + self._length]
+            self._lent[:] = [ref for ref in self._lent if ref() is not None]
+            self._lent.append(weakref.ref(view))
+            return view
         return memoryview(bytearray(self.read(0, self._length)))
 
     def find(self, needle: bytes, start: int = 0) -> int:
@@ -163,12 +178,34 @@ class ImageReader:
             base=self._base + start,
             length=end - start,
             writable=self._writable,
+            _lent=self._lent,
         )
 
     def close(self) -> None:
-        for closeable in self._closeables:
-            with suppress(Exception):
-                closeable.close()
+        """Close what this reader owns — the mapping, then the file. Idempotent.
+
+        An ``mmap`` cannot close while a view it exported is alive, and on
+        Windows one left open keeps the image file locked. So the owner
+        first revokes every buffer it lent (this reader's and its windows'),
+        then closes the mapping. A slice a borrower cut from a lent buffer
+        and still holds cannot be revoked: that is a bug, so the
+        ``BufferError`` propagates (the file is closed regardless) rather
+        than leaving the mapping silently open; once the slice is
+        released, closing again succeeds. A window owns nothing, so
+        closing one does nothing.
+        """
+        if not self._closeables:
+            return
+        for ref in self._lent:
+            view = ref()
+            if view is not None:
+                view.release()
+        self._lent.clear()
+        with ExitStack() as stack:
+            # Callbacks unwind last-in first-out: register the file first so
+            # the mapping over it closes first.
+            for closeable in reversed(self._closeables):
+                stack.callback(closeable.close)
         self._closeables = ()
 
     def __enter__(self) -> "ImageReader":

@@ -73,7 +73,9 @@ def _window_disc(reader: ImageReader) -> UnifiedDisc:
     reach the file; on a read-only reader it is a private copy.
     """
     sectors = reader.size // BYTES_PER_SECTOR
-    buffer = reader.buffer()[: sectors * BYTES_PER_SECTOR]
+    # The whole lent buffer, not a slice of it: the spec bounds the disc to
+    # whole sectors, and a slice would be a view the reader cannot revoke.
+    buffer = reader.buffer()
     spec = SurfaceSpec(
         num_tracks=1,
         sectors_per_track=sectors,
@@ -101,8 +103,24 @@ class _AFSMount(AcornWildcards):
     #: digits, as RISC OS ``*Info`` does.
     address_hex_digits = 8
 
-    def __init__(self, afs: _AFSRegion):
+    def __init__(self, afs: _AFSRegion, disc: UnifiedDisc | None = None):
         self._afs = afs
+        # The window disc the mount built over the reader, which it owns.
+        self._disc = disc
+
+    def close(self) -> None:
+        """Commit pending writes, then release the window disc's view. Idempotent."""
+        try:
+            self._afs.close()
+        finally:
+            if self._disc is not None:
+                self._disc.close()
+
+    def __enter__(self) -> "_AFSMount":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
 
     def path_root(self) -> str:
         return "$"
@@ -359,7 +377,8 @@ class AFS(Filesystem):
         region_base = info.start_cylinder * spc
         sec1 = region_base + 1
         sec2 = sec1 + spc
-        return _AFSMount(_AFSRegion(_window_disc(reader), sec1, sec2, region_base=region_base))
+        disc = _window_disc(reader)
+        return _AFSMount(_AFSRegion(disc, sec1, sec2, region_base=region_base), disc)
 
     def geometry_grammar(self) -> GeometryGrammar:
         # AFS geometry is dictated by its host, not independently chosen.

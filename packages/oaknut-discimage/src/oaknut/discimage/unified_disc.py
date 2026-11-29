@@ -62,6 +62,16 @@ class UnifiedDisc:
                 return i, unified_sector - self._boundaries[i]
         raise ValueError(f"Sector {unified_sector} out of range (0-{self.num_sectors - 1})")
 
+    def close(self) -> None:
+        """Release the buffer this disc borrowed (see :meth:`DiscImage.close`). Idempotent."""
+        self._disc_image.close()
+
+    def __enter__(self) -> "UnifiedDisc":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
     def sector_range(self, start_sector: int, num_sectors: int) -> SectorsView:
         """Read/write sectors from the unified address space.
 
