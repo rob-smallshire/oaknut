@@ -94,3 +94,46 @@ class TestRange:
             mount.write_bytes("$.OOR", b"data")
             with pytest.raises(AFSError):
                 mount.set_datestamp("$.OOR", datetime(year, 1, 1))
+
+
+class TestMakeDirectory:
+    """A new directory is dated when it is created, unless told otherwise.
+    Issue #99."""
+
+    def test_defaults_to_today(self, tmp_path):
+        from datetime import date
+
+        image_filepath = _writable_copy(tmp_path)
+        afs = create_filesystem("afs")
+        with reader_for(image_filepath, writable=True) as reader:
+            mount = afs.open(_afs_region_reader(reader))
+            mount.make_directory("$.NEWDIR")
+            assert mount.datestamp("$.NEWDIR").date() == date.today()
+
+    def test_explicit_datestamp_is_stored(self, tmp_path):
+        image_filepath = _writable_copy(tmp_path)
+        afs = create_filesystem("afs")
+        with reader_for(image_filepath, writable=True) as reader:
+            mount = afs.open(_afs_region_reader(reader))
+            mount.make_directory("$.NEWDIR", datestamp=datetime(2005, 6, 15, 14, 30))
+        with reader_for(image_filepath) as reader:
+            mount = afs.open(_afs_region_reader(reader))
+            assert mount.datestamp("$.NEWDIR") == datetime(2005, 6, 15)
+
+    def test_parents_share_the_datestamp(self, tmp_path):
+        image_filepath = _writable_copy(tmp_path)
+        afs = create_filesystem("afs")
+        with reader_for(image_filepath, writable=True) as reader:
+            mount = afs.open(_afs_region_reader(reader))
+            mount.make_directory("$.OUTER.INNER", parents=True, datestamp=datetime(2005, 6, 15))
+            assert mount.datestamp("$.OUTER") == datetime(2005, 6, 15)
+            assert mount.datestamp("$.OUTER.INNER") == datetime(2005, 6, 15)
+
+    def test_out_of_range_datestamp_errors_before_creating(self, tmp_path):
+        image_filepath = _writable_copy(tmp_path)
+        afs = create_filesystem("afs")
+        with reader_for(image_filepath, writable=True) as reader:
+            mount = afs.open(_afs_region_reader(reader))
+            with pytest.raises(AFSError):
+                mount.make_directory("$.OOR", datestamp=datetime(1970, 1, 1))
+            assert not mount.exists("$.OOR")

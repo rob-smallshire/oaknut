@@ -208,9 +208,10 @@ class _ADFSMount(AcornWildcards):
         parents: bool = False,
         exist_ok: bool = False,
         title: str | None = None,
+        datestamp: datetime | None = None,
     ) -> None:
         target = self._navigate(path)
-        target.mkdir(parents=parents, exist_ok=exist_ok)
+        target.mkdir(parents=parents, exist_ok=exist_ok, datestamp=datestamp)
         # ADFS directories carry a title.
         if title is not None:
             target.title = title

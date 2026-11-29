@@ -177,6 +177,7 @@ class _AFSMount(AcornWildcards):
         parents: bool = False,
         exist_ok: bool = False,
         title: str | None = None,
+        datestamp: datetime | None = None,
     ) -> None:
         if title is not None:
             # Reject before creating anything, so a failed title does not
@@ -184,7 +185,11 @@ class _AFSMount(AcornWildcards):
             from oaknut.file import TitleNotSupportedError
 
             raise TitleNotSupportedError("only ADFS directories carry a title")
-        self._navigate(path).mkdir(parents=parents, exist_ok=exist_ok)
+        # Build the date before creating anything, so an out-of-range
+        # datestamp leaves no undated directory behind. None dates the
+        # directory today.
+        date = self._afs_date(datestamp) if datestamp is not None else None
+        self._navigate(path).mkdir(parents=parents, exist_ok=exist_ok, date=date)
         self._afs.flush()
 
     # -- AcornMetadata --
@@ -222,15 +227,20 @@ class _AFSMount(AcornWildcards):
         return datetime(afs_date.date.year, afs_date.date.month, afs_date.date.day)
 
     def set_datestamp(self, path: str, when: datetime) -> None:
+        afs_date = self._afs_date(when)
+        self._navigate(path).set_date(afs_date)
+        self._afs.flush()
+
+    @staticmethod
+    def _afs_date(when: datetime):
+        """The :class:`AfsDate` for *when*, raising a clean error out of range."""
         from oaknut.afs.exceptions import AFSError
         from oaknut.afs.types import AfsDate
 
         try:
-            afs_date = AfsDate(when.date())  # AFS resolution is the day
+            return AfsDate(when.date())  # AFS resolution is the day
         except ValueError as error:
             raise AFSError(str(error), exit_code=ExitCode.OS_FILE) from error
-        self._navigate(path).set_date(afs_date)
-        self._afs.flush()
 
     # -- Titled --
     @property

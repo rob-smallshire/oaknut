@@ -120,6 +120,7 @@ class HierarchicalDirectories(Protocol):
         parents: bool = False,
         exist_ok: bool = False,
         title: str | None = None,
+        datestamp: datetime | None = None,
     ) -> None:
         """Create a directory at *path*.
 
@@ -127,6 +128,12 @@ class HierarchicalDirectories(Protocol):
         existing directory. *title* sets the new directory's title where
         the filesystem supports per-directory titles (ADFS) and is
         rejected (before anything is created) where it does not (AFS).
+
+        A filesystem that datestamps its directories (see
+        :class:`Datestamped`) stamps the new directory, and any ancestors
+        *parents* creates, with *datestamp* — or, when it is ``None``, the
+        time of creation, as the native filing system would. Pass an
+        explicit *datestamp* for deterministic output.
         """
         ...
 
