@@ -164,3 +164,72 @@ class TestDriveSideErrors:
         assert "Traceback" not in result.output
         assert ":2" in result.output
         assert "surface" not in result.output.lower()
+
+
+class TestEveryCommandReachesSideTwo:
+    """Commands address side 2 with the same ``image::2`` syntax as ``ls``
+    (#100, #101)."""
+
+    def _dsd(self, tmp_path: Path) -> Path:
+        return _make_dsd(
+            tmp_path / "issue.dsd", {"FRONT0": b"front"}, {"AMPLINX": b"amplinx", "OTHER": b"o"}
+        )
+
+    def test_stat_side_two_file(self, runner: CliRunner, tmp_path: Path) -> None:
+        result = runner.invoke(
+            cli, ["stat", "--as", "display", f"{self._dsd(tmp_path)}::2.$.AMPLINX"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "AMPLINX" in result.output
+
+    def test_stat_side_two_root(self, runner: CliRunner, tmp_path: Path) -> None:
+        result = runner.invoke(cli, ["stat", "--as", "display", f"{self._dsd(tmp_path)}::2.$"])
+        assert result.exit_code == 0, result.output
+
+    def test_stat_side_two_summary_is_that_side_alone(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        result = runner.invoke(cli, ["stat", "--as", "display", f"{self._dsd(tmp_path)}::2"])
+        assert result.exit_code == 0, result.output
+        assert "REAR" in result.output
+        assert "FRONT" not in result.output
+
+    def test_opt_reads_and_sets_side_two_alone(self, runner: CliRunner, tmp_path: Path) -> None:
+        dsd = self._dsd(tmp_path)
+        result = runner.invoke(cli, ["opt", f"{dsd}::2.$", "3"])
+        assert result.exit_code == 0, result.output
+        side2 = runner.invoke(cli, ["opt", "--as", "display", f"{dsd}::2"])
+        assert "3" in side2.output, side2.output
+        side0 = runner.invoke(cli, ["opt", "--as", "display", str(dsd)])
+        assert "0" in side0.output and "3" not in side0.output, side0.output
+
+    def test_export_side_two_alone(self, runner: CliRunner, tmp_path: Path) -> None:
+        out_dirpath = tmp_path / "out"
+        result = runner.invoke(cli, ["export", f"{self._dsd(tmp_path)}::2", str(out_dirpath)])
+        assert result.exit_code == 0, result.output
+        exported = {p.name for p in out_dirpath.rglob("*") if p.is_file()}
+        assert "AMPLINX" in exported
+        assert "FRONT0" not in exported
+
+    def test_import_onto_side_two(self, runner: CliRunner, tmp_path: Path) -> None:
+        dsd = self._dsd(tmp_path)
+        host_dirpath = tmp_path / "host"
+        host_dirpath.mkdir()
+        (host_dirpath / "NEWFILE").write_bytes(b"new")
+        result = runner.invoke(cli, ["import", f"{dsd}::2", str(host_dirpath)])
+        assert result.exit_code == 0, result.output
+        assert "NEWFILE" in _names_on(runner, f"{dsd}::2.$")
+        assert "NEWFILE" not in _names_on(runner, f"{dsd}:$")
+
+    def test_compact_side_two(self, runner: CliRunner, tmp_path: Path) -> None:
+        dsd = self._dsd(tmp_path)
+        result = runner.invoke(cli, ["compact", f"{dsd}::2"])
+        assert result.exit_code == 0, result.output
+        assert {"AMPLINX", "OTHER"} <= _names_on(runner, f"{dsd}::2.$")
+
+    @pytest.mark.parametrize("command", ["validate", "repair"])
+    def test_validate_and_repair_accept_side_two(
+        self, runner: CliRunner, tmp_path: Path, command: str
+    ) -> None:
+        result = runner.invoke(cli, [command, f"{self._dsd(tmp_path)}::2"])
+        assert result.exit_code == 0, result.output
