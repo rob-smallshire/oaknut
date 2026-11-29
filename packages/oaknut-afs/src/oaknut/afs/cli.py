@@ -644,11 +644,18 @@ def passwd(image: Path, name: str, password: str) -> None:
     show_default=True,
     help="Policy when a source entry's name already exists on the target.",
 )
+@click.option(
+    "--datestamp",
+    default=None,
+    help="Restamp every entry merged: 'now' or an ISO 8601 date "
+    "(by default each entry keeps its source's date).",
+)
 def merge(
     image: Path,
     source: Path,
     target_path: str | None,
     on_conflict: str,
+    datestamp: str | None,
 ) -> None:
     """Bulk-copy the AFS file tree from one image into another.
 
@@ -668,7 +675,8 @@ def merge(
         chosen subdirectory of the target's namespace.
 
     The ``Passwords`` file is always excluded so the target's own
-    user records survive intact.
+    user records survive intact. ``--datestamp`` gives every merged
+    entry that date instead of its source's (AFS keeps only the day).
 
     The ``--on-conflict`` policy chooses what happens when a source
     entry's name already exists on the target:
@@ -683,6 +691,7 @@ def merge(
     from oaknut.adfs import ADFS
     from oaknut.afs import merge as merge_trees
 
+    date = _parse_afs_date(datestamp) if datestamp is not None else None
     with (
         ADFS.from_file(image) as target_adfs,
         target_adfs.open_afs_partition() as target_afs,
@@ -698,4 +707,24 @@ def merge(
             source_afs,
             target_path=target_root,
             conflict=on_conflict.lower(),
+            date=date,
         )
+
+
+def _parse_afs_date(text: str):
+    """Parse a ``--datestamp`` value — ``now`` or ISO 8601 — to an AFS date."""
+    import datetime
+
+    from oaknut.afs.types import AfsDate
+
+    if text.strip().lower() == "now":
+        when = datetime.datetime.now()
+    else:
+        try:
+            when = datetime.datetime.fromisoformat(text)
+        except ValueError as error:
+            raise click.BadParameter(f"{text!r} is not an ISO 8601 date-time (or 'now')") from error
+    try:
+        return AfsDate(when.date())
+    except ValueError as error:
+        raise click.BadParameter(str(error)) from error

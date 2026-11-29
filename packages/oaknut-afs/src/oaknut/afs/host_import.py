@@ -68,6 +68,7 @@ def import_host_tree(
     source: Path,
     target_path: "AFSPath | None" = None,
     on_collision: CollisionPolicy = "error",
+    date: AfsDate | None = None,
 ) -> None:
     """Pull the host directory at ``source`` into ``target_path``.
 
@@ -80,6 +81,9 @@ def import_host_tree(
       automatically.
     - Names longer than 10 chars or containing forbidden chars
       (``.``, ``:``, space) are sanitised.
+    - Each entry keeps its date: a RISC OS datestamp its metadata
+      encodes, else the host modification time (read as UTC). ``date``
+      restamps every entry imported instead.
     """
     if target_path is None:
         target_path = target.root
@@ -104,12 +108,13 @@ def import_host_tree(
                 child_path.unlink()
 
         if entry.is_dir():
-            child_path.mkdir()
+            child_path.mkdir(date=date or _host_date(entry, AcornMeta()))
             import_host_tree(
                 target,
                 source=entry,
                 target_path=child_path,
                 on_collision=on_collision,
+                date=date,
             )
             continue
 
@@ -124,5 +129,26 @@ def import_host_tree(
             load_address=load,
             exec_address=exec_,
             access=access,
-            date=AfsDate(datetime.date.today()),
+            date=date or _host_date(entry, meta),
         )
+
+
+def _host_date(host_path: Path, meta: AcornMeta) -> AfsDate:
+    """The AFS date for an entry imported from *host_path* with *meta*.
+
+    A RISC OS datestamp *meta* encodes in load/exec wins — a genuine one,
+    not the zero date a ``,xxx`` filetype suffix implies — else the host
+    modification time. A date AFS cannot represent falls back to today.
+    """
+    from oaknut.file import host_datestamp
+    from oaknut.file.datestamp import RISCOS_EPOCH, decode_datestamp
+
+    when = None
+    if meta.load_address is not None:
+        when = decode_datestamp(meta.load_address, meta.exec_address)
+    if when is None or when == RISCOS_EPOCH:
+        when = host_datestamp(host_path)
+    try:
+        return AfsDate(when.date())
+    except ValueError:
+        return AfsDate(datetime.date.today())
