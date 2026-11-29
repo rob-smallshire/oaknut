@@ -38,11 +38,14 @@ from oaknut.basic.tokens import HEADER_LENGTH
 
 _CR = 0x0D
 
-# A stored line number is 0-32767 (see oaknut.basic.linenumber.MAX_LINE_NUMBER),
+# A BASIC II line number is 0-32767 (see oaknut.basic.linenumber.MAX_LINE_NUMBER),
 # so its high byte is always <= &7F — top bit clear. The end-of-program
 # terminator's second byte has the top bit set (&FF, or a tampered &80-&FE).
 # Testing the top bit therefore tells a terminator from a line-number high
-# byte, exactly as the ROM's LIST loop does.
+# byte, exactly as the ROM's LIST loop does. BASIC V stores line numbers up
+# to 65279, though, so a top-bit byte other than &FF may instead begin a
+# line: it does when well-formed, ascending lines follow it all the way to
+# a &0D &FF terminator (see _continues_to_ff).
 _TERMINATOR_TOP_BIT = 0x80
 
 
@@ -155,7 +158,15 @@ def detect(data: bytes | bytearray) -> Detection:
             return broke(f"truncated after &0D at offset {pos}")
 
         marker = data[pos + 1]
-        if marker & _TERMINATOR_TOP_BIT:
+        basic_v_line = (
+            marker & _TERMINATOR_TOP_BIT
+            and marker != 0xFF
+            and line_count > 0
+            and _continues_to_ff(data, pos, last_line)
+        )
+        if basic_v_line and not any("above 32767" in note for note in notes):
+            notes.append("line numbers above 32767 — BASIC V")
+        if marker & _TERMINATOR_TOP_BIT and not basic_v_line:
             # A terminator before any line parsed means the leading &0D was
             # a coincidence (e.g. a View document opening &0D &80), not an
             # empty program — real type-ins always have at least one line.
@@ -206,3 +217,29 @@ def detect(data: bytes | bytearray) -> Detection:
         last_line = line_no
         line_count += 1
         pos += length
+
+
+def _continues_to_ff(data: bytes | bytearray, pos: int, last_line: int | None) -> bool:
+    """Whether lines starting at *pos* run, well-formed and ascending, to ``&0D &FF``.
+
+    The test for a BASIC V line number above 32767, whose high byte has its
+    top bit set like a BASIC II terminator's: data appended after a
+    tampered terminator does not go on to form such lines.
+    """
+    n = len(data)
+    previous = last_line
+    while pos + 1 < n and data[pos] == _CR:
+        marker = data[pos + 1]
+        if marker == 0xFF:
+            return True
+        if pos + HEADER_LENGTH > n:
+            return False
+        line_no = (marker << 8) | data[pos + 2]
+        length = data[pos + 3]
+        if length < HEADER_LENGTH or pos + length > n:
+            return False
+        if previous is not None and line_no <= previous:
+            return False
+        previous = line_no
+        pos += length
+    return False

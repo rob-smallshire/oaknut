@@ -3,7 +3,8 @@
 
 .. module:: oaknut.basic
 
-The BBC BASIC II tokeniser, de-tokeniser, and line-numbering facade.
+The BBC BASIC tokeniser, de-tokeniser, and line-numbering facade, for
+BBC BASIC II and BBC BASIC V.
 
 
 Conversion functions
@@ -82,11 +83,17 @@ following byte selects an extended keyword such as ``SUM``, ``RENUMBER``,
 ``CASE``, ``SYS`` or ``ORIGIN``) and re-purposes several single-byte
 slots (``&7F`` becomes ``OTHERWISE``; ``&C9``-``&CE`` become the block
 keywords ``WHEN``/``OF``/``ENDCASE``/``ELSE``/``ENDIF``/``ENDWHILE``).
+BASIC V also stores line numbers up to 65279, where BASIC II stops at
+32767, so a BASIC V program ends only at ``&0D &FF``.
+
 De-tokenising a BASIC V program with the BASIC II tables corrupts every
 extended keyword, so :func:`~oaknut.basic.detokenise`,
 :func:`~oaknut.basic.detokenise_body`, :func:`~oaknut.basic.scan` and
-:func:`~oaknut.basic.scan_program` take a ``dialect`` argument.
-:data:`BASIC_II` is the default everywhere.
+:func:`~oaknut.basic.scan_program` take a ``dialect`` argument, as does
+:func:`~oaknut.basic.tokenise`, which crunches BASIC V as the RISC OS
+BASIC module does, so a listing made with ``dialect=BASIC_V``
+re-tokenises to the program's own bytes. :data:`BASIC_II` is the default
+everywhere.
 
 .. autoclass:: oaknut.basic.Dialect
    :members:
@@ -99,8 +106,8 @@ extended keyword, so :func:`~oaknut.basic.detokenise`,
 .. py:data:: BASIC_V
 
    The :class:`Dialect` for BBC BASIC V — the Archimedes / RISC OS ARM
-   BASIC — with the ``&C6``/``&C7``/``&C8`` escape tables and the
-   re-purposed single-byte tokens.
+   BASIC — with the ``&C6``/``&C7``/``&C8`` escape tables, the
+   re-purposed single-byte tokens and line numbers up to 65279.
 
 
 Token table

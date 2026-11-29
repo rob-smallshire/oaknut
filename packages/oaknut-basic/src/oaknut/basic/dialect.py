@@ -1,4 +1,4 @@
-"""BBC BASIC dialects for de-tokenisation.
+"""BBC BASIC dialects for tokenising and de-tokenising.
 
 The :mod:`~oaknut.basic.tokens` table is **BBC BASIC II** — the BBC
 Micro's 8-bit language ROM. BBC BASIC V (the Archimedes / RISC OS ARM
@@ -19,10 +19,16 @@ BASIC V program with the BASIC II table corrupts every extended keyword:
   keywords ``WHEN``/``OF``/``ENDCASE``/``ELSE``/``ENDIF``/``ENDWHILE``
   (the command spellings move into the ``&C7`` escape table).
 
+BASIC V also stores line numbers up to 65279, where BASIC II stops at
+32767. A stored line number's high byte therefore has its top bit set in
+BASIC V, so BASIC V ends a program only at ``&0D &FF``, while BASIC II's
+ROM ends it at ``&0D`` and any byte with the top bit set.
+
 A :class:`Dialect` bundles the single-byte token map with the escape
-tables, so the scanner and de-tokeniser can target either language with
-one parameter. :data:`BASIC_II` is the default everywhere — code that
-does not name a dialect keeps its existing BASIC II behaviour.
+tables and the line-number range, so the scanner, de-tokeniser and
+tokeniser can target either language with one parameter. :data:`BASIC_II`
+is the default everywhere — code that does not name a dialect keeps its
+existing BASIC II behaviour.
 
 The token values were cross-checked against two independent
 implementations: Justin Fletcher's de-tokeniser tables (the
@@ -36,7 +42,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from oaknut.basic.linenumber import MAX_LINE_NUMBER
 from oaknut.basic.tokens import TOKEN_TO_KEYWORD
+
+#: BASIC V's highest line number (the RISC OS BASIC reference manual's
+#: limit, and what its tokeniser accepts).
+BASIC_V_MAX_LINE_NUMBER = 65279
 
 
 @dataclass(frozen=True)
@@ -51,11 +62,21 @@ class Dialect:
         escape: Maps a two-byte escape *prefix* (``&C6``/``&C7``/``&C8``
             in BASIC V) to a table from the *following* byte to its
             extended keyword. Empty for dialects without escape tokens.
+        max_line_number: The highest line number the dialect stores.
+        end_marker_is_ff: Whether a program ends only at ``&0D &FF``
+            (BASIC V, whose line numbers fill the high byte), rather than at
+            ``&0D`` and any byte with the top bit set (BASIC II).
     """
 
     name: str
     single_byte: Mapping[int, str]
     escape: Mapping[int, Mapping[int, str]]
+    max_line_number: int = MAX_LINE_NUMBER
+    end_marker_is_ff: bool = False
+
+    def ends_program(self, marker: int) -> bool:
+        """Whether *marker*, the byte after a line's ``&0D``, ends the program."""
+        return marker == 0xFF if self.end_marker_is_ff else bool(marker & 0x80)
 
 
 # --- BBC BASIC II -----------------------------------------------------------
@@ -159,4 +180,6 @@ BASIC_V = Dialect(
             0xC8: _extended_table(_EXTENDED_STATEMENTS),
         }
     ),
+    max_line_number=BASIC_V_MAX_LINE_NUMBER,
+    end_marker_is_ff=True,
 )

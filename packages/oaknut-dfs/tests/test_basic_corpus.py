@@ -4,13 +4,15 @@ The strongest possible check on the :mod:`oaknut.basic` codec: take
 genuine tokenised programs produced by real BBC machines (the ones
 shipped inside this repo's DFS and ADFS test images), de-tokenise each to
 a listing, re-tokenise it, and require the bytes to come back identical.
+A program counts as round-tripping under either dialect it may be in:
+BBC BASIC II, or BBC BASIC V for the Archimedes and RISC OS programs.
 
 This is a cross-cutting test — it needs DFS *and* ADFS to read the images
 and ``oaknut.basic`` to round-trip — so it lives with the other
 cross-cutting image suites in ``oaknut-dfs``.
 
-Twenty programs are known not to round-trip byte-exactly; they are listed
-in :data:`KNOWN_LIMITATIONS` with the reason. Every *other* program found
+The programs known not to round-trip byte-exactly are listed in
+:data:`KNOWN_LIMITATIONS` with the reason. Every *other* program found
 must round-trip, so a regression in a currently-passing program fails
 here even though the known limitations are tolerated.
 """
@@ -25,7 +27,7 @@ import pytest
 pytest.importorskip("oaknut.adfs")
 pytest.importorskip("oaknut.basic")
 
-from oaknut.basic import detokenise, tokenise  # noqa: E402
+from oaknut.basic import BASIC_II, BASIC_V, detokenise, tokenise  # noqa: E402
 
 _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -45,40 +47,20 @@ _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 #     encoding that decodes correctly but re-encodes to the canonical form.
 #   * tokens-after-REM — the program stores keyword tokens after a REM,
 #     which the ROM crunch (and ours) never produces from text.
-#   * BASIC V — the program is an Arthur / RISC OS BASIC V program (the ADFS
-#     specimens on D_Arthur_Welcome, D_RISCOS310_App1, E_RISCOS310_NewLook and
-#     the 8BS Archimedes disc arc-01).
-#     It carries BASIC V extended tokens (C6/C7/C8) and V-only constructs; the
-#     de-tokeniser reads them via the BASIC V dialect, but re-crunching the
-#     listing under BASIC II rules cannot reproduce the original bytes (one,
-#     FontDes, re-crunches to a statement line the II tokeniser reads as an
-#     out-of-range line number). This is the same class as the BASIC IV
-#     MasterWelcome entries — a property of the program, not our II codec.
-#     Tracked by issue #45 (tokenise/detokenise dialect asymmetry); when a
-#     dialect-aware tokeniser lands, remove the BASIC V entries below
-#     so this test enforces byte-exact BASIC V round-tripping.
-#     https://github.com/rob-smallshire/oaknut/issues/45
+#   * BASIC V programs that no listing re-crunches to, on the 8BS Archimedes
+#     disc arc-01 (the Arthur and RISC OS 3 programs round-trip under BASIC V,
+#     #45): !Billion stores adjacent tokens (TRUE then ELSE) that only a
+#     space-squeezing pass such as BASIC V's CRUNCH produces — the crunch
+#     reads TRUEELSE as a name; !CustomVDU carries line 630 twice; and
+#     !Deskfonts, !Multi and !Packdir keep bytes of &80 and above after REM
+#     (a (c) sign, a rule of &AB), which list as keywords.
 KNOWN_LIMITATIONS: frozenset[str] = frozenset(
     {
-        "D_Arthur_Welcome.adf:$.Apps.FontAlias",
-        "D_Arthur_Welcome.adf:$.Apps.FontDes",
-        "D_Arthur_Welcome.adf:$.Apps.MusicEd",
-        "D_Arthur_Welcome.adf:$.Apps.Painting",
-        "D_Arthur_Welcome.adf:$.Tutorials.KeyTutor",
-        "D_Arthur_Welcome.adf:$.Tutorials.ScreenDemo",
-        "D_Arthur_Welcome.adf:$.Utilities.SEdit",
-        "D_RISCOS310_App1.adf:$.!PrinterDM.!RunImage",
-        "D_RISCOS310_App1.adf:$.!PrinterDM.Library",
-        "D_RISCOS310_App1.adf:$.!PrinterPS.!RunImage",
-        "D_RISCOS310_App1.adf:$.!PrinterPS.Library",
-        "E_RISCOS310_NewLook.adf:$.!NewLook.!RunImage",
         "arc-01.640.adf:$.!Billion.!RunImage",
         "arc-01.640.adf:$.!CustomVDU.!RunImage",
         "arc-01.640.adf:$.!Deskfonts.!RunImage",
         "arc-01.640.adf:$.!Multi.!RunImage",
-        "arc-01.640.adf:$.!Neko.!RunImage",
         "arc-01.640.adf:$.!Packdir.!RunImage",
-        "arc-01.640.adf:$.!Solitare2.!RunImage",
         "Disc999-SphinxAdventureFIN.ssd:$.SPHINX",
         "L3-Utils.dsd:U.Init",
         "L3FS-ISW.adl:$.COPYF",
@@ -171,16 +153,20 @@ def _programs() -> Iterator[tuple[str, bytes]]:
                 yield f"{image.name}:{name}", data
 
 
+def _round_trips(data: bytes, dialect) -> bool:
+    try:
+        return tokenise(detokenise(data, dialect=dialect), dialect=dialect) == data
+    except Exception:  # noqa: BLE001 - any codec failure counts as not round-tripping
+        return False
+
+
 def test_real_programs_round_trip_byte_exactly():
     checked = 0
     regressions: list[str] = []
     fixed: list[str] = []
     for label, data in _programs():
         checked += 1
-        try:
-            round_trips = tokenise(detokenise(data)) == data
-        except Exception:  # noqa: BLE001 - any codec failure counts as not round-tripping
-            round_trips = False
+        round_trips = any(_round_trips(data, dialect) for dialect in (BASIC_II, BASIC_V))
         if round_trips and label in KNOWN_LIMITATIONS:
             fixed.append(label)
         elif not round_trips and label not in KNOWN_LIMITATIONS:

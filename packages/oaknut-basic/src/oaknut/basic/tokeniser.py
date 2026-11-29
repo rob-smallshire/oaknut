@@ -1,6 +1,8 @@
-"""Tokenise BBC BASIC II source text into a stored program.
+"""Tokenise BBC BASIC source text into a stored program.
 
-This reproduces the ROM's line-input "crunch": each numbered source line
+BBC BASIC II is the default; ``dialect=BASIC_V`` crunches as the RISC OS
+BASIC module does instead (see :mod:`oaknut.basic.crunch_v`). For BASIC
+II this reproduces the ROM's line-input "crunch": each numbered source line
 is framed into a ``&0D <hi> <lo> <length>`` record whose body is the
 tokenised statement text. The body crunch is a small state machine over
 two pieces of state, matching the disassembly:
@@ -29,6 +31,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+from oaknut.basic.crunch_v import ELSE_TOKEN, LINE_ELSE_TOKEN, tokenise_body_v
+from oaknut.basic.dialect import BASIC_II, BASIC_V, Dialect
 from oaknut.basic.exceptions import (
     AlreadyNumberedError,
     LineNumberOrderError,
@@ -86,8 +90,9 @@ def tokenise(
     start: int | None = None,
     step: int | None = None,
     crunch: Crunch = "rom",
+    dialect: Dialect = BASIC_II,
 ) -> bytes:
-    """Tokenise BBC BASIC II source text into a stored program.
+    """Tokenise BBC BASIC source text into a stored program.
 
     Args:
         source: BBC BASIC source. By default every non-blank line must
@@ -117,6 +122,16 @@ def tokenise(
                ``STOP`` before ``ELSE`` tokenises while ``NEW`` in
                ``NEWKEY%`` stays literal.
 
+            The greedy crunch is a BASIC II tokeniser; it is refused with
+            any other *dialect*.
+        dialect: The BBC BASIC variant to crunch for: :data:`BASIC_II`
+            (the default) or :data:`BASIC_V`, which crunches as the RISC OS
+            BASIC module does — its extended two-byte tokens, its own
+            keyword table and rules, line numbers up to 65279, and the
+            multi-line ``ELSE`` (``&CC``) for an ``ELSE`` that opens a line.
+            Spaces at the end of a line are kept, so a stored program's
+            listing re-tokenises to its own bytes.
+
     Returns:
         The tokenised program bytes, terminated by ``&0D &FF``.
 
@@ -126,6 +141,10 @@ def tokenise(
             out of range or out of order, or a line that tokenises beyond
             the maximum storable length.
     """
+    if dialect is not BASIC_II and dialect is not BASIC_V:
+        raise ValueError(f"cannot tokenise {dialect.name}: only BASIC II and BASIC V")
+    if crunch != "rom" and dialect is not BASIC_II:
+        raise ValueError(f"the {crunch!r} crunch is a BASIC II tokeniser, not {dialect.name}")
     auto_number = start is not None or step is not None
     lines = _split_source_lines(source)
     if auto_number:
@@ -146,13 +165,16 @@ def tokenise(
         if split is None:
             raise UnnumberedLineError(line_index, line)
         line_number, body_text = split
-        if line_number > MAX_LINE_NUMBER:
-            raise LineNumberRangeError(line_index, line_number, line)
+        if line_number > dialect.max_line_number:
+            raise LineNumberRangeError(line_index, line_number, line, dialect.max_line_number)
         if previous_number is not None and line_number <= previous_number:
             raise LineNumberOrderError(line_index, line_number, previous_number, line)
         previous_number = line_number
 
-        body = _tokenise_body(body_text, line_index=line_index, line_text=line, crunch=crunch)
+        if dialect is BASIC_V:
+            body = _line_else(tokenise_body_v(body_text))
+        else:
+            body = _tokenise_body(body_text, line_index=line_index, line_text=line, crunch=crunch)
         if len(body) > MAX_BODY_LENGTH:
             raise LineTooLongError(line_index, line_number, len(body), line)
 
@@ -163,6 +185,18 @@ def tokenise(
 
     out += bytes((_CR, _END_MARKER))
     return bytes(out)
+
+
+def _line_else(body: bytearray) -> bytearray:
+    """Mark an ``ELSE`` opening a BASIC V line as the multi-line ``ELSE``.
+
+    As the RISC OS BASIC module's line entry (``INSRT``) does: the first
+    byte after any leading spaces, if it is ``ELSE``, becomes ``&CC``.
+    """
+    stripped = body.lstrip(b" ")
+    if stripped[:1] == bytes((ELSE_TOKEN,)):
+        body[len(body) - len(stripped)] = LINE_ELSE_TOKEN
+    return body
 
 
 def _reject_existing_numbers(lines: list[str]) -> None:

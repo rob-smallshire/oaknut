@@ -1,4 +1,4 @@
-"""Scan tokenised BBC BASIC II bytes into a position-aware token stream.
+"""Scan tokenised BBC BASIC bytes into a position-aware token stream.
 
 De-tokenising to text is lossy for keyword adjacency: the body
 ``?Q <PLOT> ?Q`` renders as the text ``?QPLOT?Q``, which the ROM
@@ -36,10 +36,6 @@ from oaknut.basic.linenumber import decode_line_number
 from oaknut.basic.tokens import HEADER_LENGTH, LINE_NUMBER_TOKEN
 
 _CR = 0x0D
-#: The BASIC ROM ends a program at &0D followed by any byte with bit 7
-#: set (it writes &FF, but tests only the top bit); line numbers stop at
-#: 32767, so no real line's high byte has it.
-_END_MARKER_BIT = 0x80
 _QUOTE = 0x22
 
 
@@ -178,9 +174,11 @@ def scan_program(data: bytes, *, dialect: Dialect = BASIC_II) -> Iterator[LineRe
 
     Args:
         data: A tokenised program as stored on disc or in memory,
-            terminated by the ``&0D &FF`` end marker — or ``&0D``
-            followed by any byte with its top bit set, as the BASIC ROM
-            accepts. Bytes after the end marker are ignored.
+            terminated by the ``&0D &FF`` end marker. Under BASIC II, as
+            its ROM does, ``&0D`` followed by any byte with its top bit set
+            also ends it; BASIC V's line numbers reach 65279, so only
+            ``&FF`` ends a BASIC V program (see :meth:`Dialect.ends_program`).
+            Bytes after the end marker are ignored.
         dialect: The BBC BASIC variant whose token tables to use, passed
             through to :func:`scan`. Defaults to
             :data:`~oaknut.basic.BASIC_II`.
@@ -201,7 +199,7 @@ def scan_program(data: bytes, *, dialect: Dialect = BASIC_II) -> Iterator[LineRe
             raise MissingLineMarkerError(offset=i, found=data[i])
         if i + 1 >= n:
             raise TruncatedProgramError(offset=i, detail="line marker with no line number")
-        if data[i + 1] & _END_MARKER_BIT:
+        if dialect.ends_program(data[i + 1]):
             break  # anything after the end marker is not program
         if i + HEADER_LENGTH > n:
             raise TruncatedProgramError(offset=i, detail="incomplete line header")
