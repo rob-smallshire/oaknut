@@ -38,10 +38,10 @@ The four commands that cross the host boundary
    * - ``disc put COMPOUND_PATH [HOST_PATH]``
      - host → image (one file)
      - import cascade (see :ref:`metadata-import-cascade`)
-   * - ``disc export IMAGE HOST_DIR``
+   * - ``disc export COMPOUND_PATH HOST_DIR``
      - image → host (whole tree)
      - ``inf-trad``
-   * - ``disc import IMAGE HOST_DIR``
+   * - ``disc import COMPOUND_PATH HOST_DIR``
      - host → image (whole tree)
      - import cascade
 
@@ -289,11 +289,15 @@ the contents of ``$.Library``, shared games — need public read::
 Where the in-image name comes from
 ----------------------------------
 
-An Acorn filename can hold characters a host filename cannot — a
-``/`` is legal on DFS but not on a host, so an exporter stores
-``test8/3`` on disc as ``test8_3`` on the host and records the true
-name in the sidecar. On import, ``disc`` chooses the in-image leaf
-name highest-priority first from:
+An Acorn filename can hold characters a host filename cannot. A ``/``
+is an ordinary character in an Acorn leaf but the host's path
+separator, while ``.`` is Acorn's separator and so never appears in a
+leaf. ``disc export`` and ``disc get`` swap the two, as RISC OS's DOSFS
+does: ``METAL/2`` on disc is ``METAL.2`` on the host, with the true name
+in the sidecar. Other exporters transliterate differently — some store
+``test8/3`` as ``test8_3`` — which is why the sidecar's name wins. On
+import, ``disc`` chooses the in-image leaf name highest-priority first
+from:
 
 1. ``--name`` — an explicit override (``disc put`` only), for a leaf
    the path syntax cannot express: one containing ``.`` (the Acorn
@@ -303,7 +307,8 @@ name highest-priority first from:
 3. the Acorn name the metadata source carries — a traditional INF's
    filename field, or a filename-encoded name — recovering the name
    the host filename transliterated.
-4. the host filename, with any encoded suffix stripped.
+4. the host filename, with any encoded suffix stripped and ``.``
+   swapped back to ``/`` (a bare ``READ.ME`` arrives as ``READ/ME``).
 
 A ``disc put`` destination that names a *directory* — the root
 ``$``, or an existing directory — puts the file *into* it under the

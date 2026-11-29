@@ -64,6 +64,9 @@ class ResolvedMount:
     image: Path
     #: The geometry the partition was opened with, when known.
     geometry: Geometry | None = None
+    #: The volume the path addressed explicitly (a DFS drive such as
+    #: ``:2``), or ``None`` when it named none and the first was opened.
+    volume: Volume | None = None
     _reader: object = None
 
     @property
@@ -93,6 +96,21 @@ class ResolvedMount:
 
     def __exit__(self, *exc_info) -> None:
         self.close()
+
+
+def _addressed_volume(filesystem, geometry, surface: int, designated_path: str, in_path: str):
+    """The volume *designated_path* named, or ``None`` if it named none.
+
+    ``split_volume`` peels a volume designation (a DFS drive) from the
+    path; when it peeled one, the path changed and the volume opened on
+    *surface* was addressed explicitly.
+    """
+    if in_path == designated_path or geometry is None:
+        return None
+    for volume in filesystem.volumes(geometry):
+        if volume.surface == surface:
+            return volume
+    return None
 
 
 def split_selector(inner_path: str) -> tuple[str | None, str]:
@@ -187,7 +205,9 @@ def resolve_mount(
                     f"(run `disc describe-filesystem {force_filesystem}` for options)"
                 )
             ambiguities = _ambiguities(force_geometry, proposed)
+            designated_path = in_path
             surface, geometry, in_path = filesystem.split_volume(in_path, geometry, ambiguities)
+            volume = _addressed_volume(filesystem, geometry, surface, designated_path, in_path)
             if writable:
                 reader = _grown_to_geometry(reader, outer_filepath, geometry)
             mount = filesystem.open(reader, geometry, surface=surface)
@@ -211,7 +231,9 @@ def resolve_mount(
             # Precedence is explicit --geometry > drive-implied > proposed:
             # a forced geometry is pinned, so no ambiguities are offered.
             ambiguities = _ambiguities(force_geometry, chosen)
+            designated_path = in_path
             surface, geometry, in_path = filesystem.split_volume(in_path, geometry, ambiguities)
+            volume = _addressed_volume(filesystem, geometry, surface, designated_path, in_path)
             if region is None:
                 if writable:
                     reader = _grown_to_geometry(reader, outer_filepath, geometry)
@@ -234,7 +256,13 @@ def resolve_mount(
         # The mount holds a private copy; the mapping is no longer needed.
         reader.close()
         return ResolvedMount(
-            mount, in_path, chosen_name, partition_name, outer_filepath, geometry=geometry
+            mount,
+            in_path,
+            chosen_name,
+            partition_name,
+            outer_filepath,
+            geometry=geometry,
+            volume=volume,
         )
     # A writable mount maps the file live; keep the reader open until the
     # caller closes the ResolvedMount.
@@ -245,6 +273,7 @@ def resolve_mount(
         partition_name,
         outer_filepath,
         geometry=geometry,
+        volume=volume,
         _reader=reader,
     )
 

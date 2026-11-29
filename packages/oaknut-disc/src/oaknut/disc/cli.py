@@ -698,6 +698,10 @@ def stat(
         compound_path, force_filesystem=force_filesystem, force_geometry=force_geometry
     )
     mount = resolved.mount
+    if not resolved.path and resolved.volume is not None:
+        # Only a volume was addressed (``image::2``): summarise that side.
+        return _stat_volume(resolved)
+    bare = resolved.path
     if not mount.exists(bare):
         raise click.ClickException(f"path not found: {bare}")
     entry = mount.stat(bare)
@@ -775,6 +779,15 @@ def stat(
 
 
 _alias("*INFO", "stat")
+
+
+def _stat_volume(resolved):
+    """Summarise the one volume *resolved* addressed, as ``_stat_disc`` would."""
+    from asyoulikeit.tabular_data import Report, Reports
+
+    position = resolved.volumes.index(resolved.volume) + 1
+    block = _partition_block(resolved.mount, f"Drive {resolved.volume.designation}", geometry=True)
+    return Reports({f"volume_{position}": Report(data=block)})
 
 
 def _stat_disc(
@@ -1485,29 +1498,35 @@ def _render_free_map_lines(data, width: int) -> list[str]:
     return lines
 
 
-def _volume_mounts(image: Path, force: dict, *, writable: bool = False):
-    """Each formatted volume of *image*'s partition, with its open mount.
+def _volume_mounts(compound_path: str, force: dict, *, writable: bool = False):
+    """Each formatted volume *compound_path* covers, with its open mount.
 
-    Yields ``(volume, resolved, label)`` for the first volume and each
-    further one — the second side of a double-sided disc — skipping a side
-    that was never formatted (a blank back side, common on a double-sided
-    image of a single-sided disc). *label* names the drive when the image
-    has more than one, for prefixing messages. Each mount is closed (and,
-    when *writable*, flushed) once the caller moves on.
+    A path that addresses one volume (``image::2``) covers that volume
+    alone. Otherwise yields ``(volume, resolved, label)`` for the first
+    volume and each further one — the second side of a double-sided disc
+    — skipping a side that was never formatted (a blank back side, common
+    on a double-sided image of a single-sided disc). *label* names the
+    drive when the image has more than one, for prefixing messages. Each
+    mount is closed (and, when *writable*, flushed) once the caller moves
+    on.
     """
     from oaknut.filesystem.exceptions import VolumeNotFormattedError
 
-    first = resolve_mount(str(image), writable=writable, **force)
+    first = resolve_mount(compound_path, writable=writable, **force)
     volumes = first.volumes
 
     def label(volume) -> str:
         return f"drive {volume.designation}: " if len(volumes) > 1 else ""
 
+    if first.volume is not None:
+        with first:
+            yield first.volume, first, label(first.volume)
+        return
     with first:
         yield volumes[0], first, label(volumes[0])
     for volume in volumes[1:]:
         try:
-            side = resolve_mount(f"{image}:{volume.designation}", writable=writable, **force)
+            side = resolve_mount(f"{first.image}:{volume.designation}", writable=writable, **force)
         except VolumeNotFormattedError:
             continue
         with side:
@@ -1526,9 +1545,9 @@ def _print_findings(findings: list[tuple[str, object]]) -> None:
 
 
 @cli.command()
-@click.argument("image", type=click.Path(exists=True, path_type=Path))
+@click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
 @force_options
-def validate(image: Path, force_filesystem: str | None, force_geometry: str | None) -> None:
+def validate(compound_path: str, force_filesystem: str | None, force_geometry: str | None) -> None:
     """Check disc image structure for inconsistencies.
 
     On a clean image, prints nothing and exits 0 — the silence-is-golden
@@ -1544,14 +1563,14 @@ def validate(image: Path, force_filesystem: str | None, force_geometry: str | No
     filenames and a malformed sector count (DFS), and free-space-map
     checksum or structure problems (ADFS). Each side of a double-sided
     disc is checked, and its errors are labelled with its drive; a side
-    that was never formatted is skipped. ``disc repair`` fixes the
-    defects it can.
+    that was never formatted is skipped; ``image::2`` checks that side
+    alone. ``disc repair`` fixes the defects it can.
     """
     from oaknut.filesystem import Validatable
 
     force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
     findings: list[tuple[str, object]] = []
-    for _volume, resolved, label in _volume_mounts(image, force):
+    for _volume, resolved, label in _volume_mounts(compound_path, force):
         if isinstance(resolved.mount, Validatable):
             # A filesystem with no structural checks (AFS) has nothing to find.
             findings += [(label, finding) for finding in resolved.mount.validate()]
@@ -1565,7 +1584,7 @@ def validate(image: Path, force_filesystem: str | None, force_geometry: str | No
 
 
 @cli.command()
-@click.argument("image", type=click.Path(exists=True, path_type=Path))
+@click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
 @click.option(
     "--dry-run",
     "-n",
@@ -1574,14 +1593,15 @@ def validate(image: Path, force_filesystem: str | None, force_geometry: str | No
 )
 @force_options
 def repair(
-    image: Path, dry_run: bool, force_filesystem: str | None, force_geometry: str | None
+    compound_path: str, dry_run: bool, force_filesystem: str | None, force_geometry: str | None
 ) -> None:
     """Fix the defects ``disc validate`` finds, where a fix is known.
 
     Runs the same checks as ``disc validate`` on each side of the image
     and applies the fix each defect carries, printing one line per repair
     on stdout. What each filesystem can repair is listed by ``disc
-    describe-filesystem``. On a clean image, prints nothing and exits 0.
+    describe-filesystem``; ``image::2`` repairs that side alone. On a
+    clean image, prints nothing and exits 0.
     Defects with no fix are printed as ``Error:`` lines and left as they
     are, and the command exits with code 65 (``EX_DATAERR``).
 
@@ -1591,7 +1611,7 @@ def repair(
 
     force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
     remaining: list[tuple[str, object]] = []
-    for _volume, resolved, label in _volume_mounts(image, force, writable=not dry_run):
+    for _volume, resolved, label in _volume_mounts(compound_path, force, writable=not dry_run):
         if not isinstance(resolved.mount, Validatable):
             continue
         # The same findings validate reports: repair has no analysis of its own.
@@ -1665,7 +1685,7 @@ def get(
     load address carrying the RISC OS filetype marker is written as a
     ``,xxx`` filetype (the ``type-date`` reading) or as ``,load-exec``.
     """
-    from oaknut.file import MetaFormat
+    from oaknut.file import MetaFormat, acorn_to_host_filename
     from oaknut.filesystem import Lens, export_host_file
 
     _outer_filepath, path = parse_compound_path(compound_path)
@@ -1689,7 +1709,8 @@ def get(
         return
 
     if host_path is None:
-        host_path = Path(entry.name)
+        # A ``/`` in the Acorn leaf becomes ``.``, as RISC OS writes it.
+        host_path = Path(acorn_to_host_filename(entry.name))
 
     resolved_meta_format: MetaFormat | None
     if meta_format == "none":
@@ -1939,7 +1960,7 @@ def put(
     decimal, not hex. See :doc:`/cli/conventions/metadata` for the
     full mapping and trade-offs.
     """
-    from oaknut.file import AcornMeta, parse_address
+    from oaknut.file import AcornMeta, host_to_acorn_filename, parse_address
     from oaknut.filesystem import import_host_file
 
     access_override = _access_override(access_spec)
@@ -1999,7 +2020,7 @@ def put(
                 name_encoding=_name_encoding(mount),
             )
             data = host_path.read_bytes()
-            host_leaf = host_path.name.split(",", 1)[0]
+            host_leaf = host_to_acorn_filename(host_path.name.split(",", 1)[0])
         target = _put_target(
             mount,
             resolved.path,
@@ -3539,7 +3560,7 @@ class BootOptionParam(click.ParamType):
 
 
 @cli.command()
-@click.argument("image", type=click.Path(exists=True, path_type=Path))
+@click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
 @click.argument("boot_option", required=False, default=None, type=BootOptionParam())
 @report_output(
     reports={
@@ -3550,11 +3571,15 @@ class BootOptionParam(click.ParamType):
 )
 @force_options
 def opt(
-    image: Path, boot_option: int | None, force_filesystem: str | None, force_geometry: str | None
+    compound_path: str,
+    boot_option: int | None,
+    force_filesystem: str | None,
+    force_geometry: str | None,
 ):
     """Read or set boot option (Acorn alias: *OPT4).
 
-    Omit BOOT_OPTION to report the current setting.
+    Omit BOOT_OPTION to report the current setting. Each side of a
+    double-sided DFS disc has its own; ``image::2`` addresses the second.
 
     \b
     Values:
@@ -3568,7 +3593,7 @@ def opt(
     from oaknut.filesystem import Bootable
 
     with resolve_mount(
-        str(image),
+        compound_path,
         writable=boot_option is not None,
         force_filesystem=force_filesystem,
         force_geometry=force_geometry,
@@ -3687,7 +3712,7 @@ def create(
 
 
 @cli.command()
-@click.argument("image", type=click.Path(exists=True, path_type=Path))
+@click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
 @click.option(
     "--order",
     "order",
@@ -3699,9 +3724,15 @@ def create(
 )
 @force_options
 def compact(
-    image: Path, order: tuple[str, ...], force_filesystem: str | None, force_geometry: str | None
+    compound_path: str,
+    order: tuple[str, ...],
+    force_filesystem: str | None,
+    force_geometry: str | None,
 ) -> None:
     """Defragment a disc image, consolidating free space.
+
+    Each side of a double-sided DFS disc is compacted on its own;
+    ``image::2`` addresses the second.
 
     With ``--order``, the named files are placed first (in the lowest
     sectors), which only filesystems with a defined on-disc order accept.
@@ -3711,7 +3742,10 @@ def compact(
     order_paths = tuple(spec for chunk in order for spec in chunk.split(",") if spec)
 
     with resolve_mount(
-        str(image), writable=True, force_filesystem=force_filesystem, force_geometry=force_geometry
+        compound_path,
+        writable=True,
+        force_filesystem=force_filesystem,
+        force_geometry=force_geometry,
     ) as resolved:
         mount = resolved.mount
         if not isinstance(mount, Compactable):
@@ -3730,7 +3764,7 @@ def compact(
 
 
 @cli.command(name="export")
-@click.argument("image", type=click.Path(exists=True, path_type=Path))
+@click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
 @click.argument("host_dir", type=click.Path(path_type=Path))
 @click.option(
     "--meta-format",
@@ -3743,7 +3777,7 @@ def compact(
 @_metadata_lens_option
 @force_options
 def export_cmd(
-    image: Path,
+    compound_path: str,
     host_dir: Path,
     meta_format: str,
     owner: int,
@@ -3752,7 +3786,13 @@ def export_cmd(
     force_filesystem: str | None,
     force_geometry: str | None,
 ) -> None:
-    """Bulk-export entire image to a host directory.
+    """Bulk-export an image, or the part a path addresses, to a host directory.
+
+    With no in-image path the whole image is exported; ``image::2``
+    exports the second side of a double-sided DFS disc, and a directory
+    path exports that directory's contents. A ``/`` in an Acorn name,
+    which a host name cannot hold, becomes ``.`` as RISC OS's DOSFS
+    writes it; the ``.inf`` sidecar keeps the true name.
 
     Every readable file is exported. A directory or file the image cannot
     supply (a corrupt directory, or one lying past the end of a truncated
@@ -3780,13 +3820,13 @@ def export_cmd(
     host_dir.mkdir(parents=True, exist_ok=True)
 
     resolved = resolve_mount(
-        str(image), force_filesystem=force_filesystem, force_geometry=force_geometry
+        compound_path, force_filesystem=force_filesystem, force_geometry=force_geometry
     )
     mount = resolved.mount
     typed_metadata = _resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE
     unexported = export_host_tree(
         mount,
-        mount.path_root(),
+        resolved.path or mount.path_root(),
         host_dir,
         meta_format=resolved_meta_format,
         owner=owner,
@@ -3801,7 +3841,7 @@ def export_cmd(
 
 
 @cli.command(name="import")
-@click.argument("image", type=click.Path(exists=True, path_type=Path))
+@click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
 @click.argument("host_dir", type=click.Path(exists=True, path_type=Path))
 @click.option(
     "--meta-format",
@@ -3813,7 +3853,7 @@ def export_cmd(
 @_typestamp_options
 @force_options
 def import_cmd(
-    image: Path,
+    compound_path: str,
     host_dir: Path,
     meta_format: str | None,
     verbose: bool,
@@ -3822,7 +3862,12 @@ def import_cmd(
     force_filesystem: str | None,
     force_geometry: str | None,
 ) -> None:
-    """Bulk-import a host directory into the image.
+    """Bulk-import a host directory into an image, or the directory a path addresses.
+
+    With no in-image path the files land in the root; ``image::2``
+    imports onto the second side of a double-sided DFS disc. A ``.`` in a
+    host name with no sidecar name to recover becomes ``/``, as RISC OS's
+    DOSFS reads it (``README.TXT`` arrives as ``README/TXT``).
 
     Each file and directory keeps its datestamp: one its metadata encodes,
     else its host modification time (read as UTC) where the image can hold
@@ -3843,7 +3888,10 @@ def import_cmd(
 
     filetype_number, when = _parse_typestamp_options(filetype, datestamp)
     with resolve_mount(
-        str(image), writable=True, force_filesystem=force_filesystem, force_geometry=force_geometry
+        compound_path,
+        writable=True,
+        force_filesystem=force_filesystem,
+        force_geometry=force_geometry,
     ) as resolved:
         mount = resolved.mount
         # Fail before importing anything if the overrides cannot apply.
@@ -3859,7 +3907,7 @@ def import_cmd(
             )
         import_host_tree(
             mount,
-            mount.path_root(),
+            resolved.path or mount.path_root(),
             host_dir,
             meta_formats=meta_formats,
             filetype=filetype_number,
