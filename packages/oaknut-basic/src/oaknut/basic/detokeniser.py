@@ -1,4 +1,4 @@
-"""De-tokenise BBC BASIC II bytes into source text.
+"""De-tokenise BBC BASIC bytes into source text.
 
 The de-tokeniser is the *text projection* of the token scanner
 (:mod:`oaknut.basic.scanner`): :func:`detokenise` mirrors the ROM's

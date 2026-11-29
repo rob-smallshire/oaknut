@@ -94,9 +94,15 @@ class LineNumberRangeError(TokeniseError):
         line_number: The out-of-range line number.
     """
 
-    def __init__(self, line_index: int, line_number: int, line_text: str) -> None:
+    def __init__(
+        self,
+        line_index: int,
+        line_number: int,
+        line_text: str,
+        maximum: int = MAX_LINE_NUMBER,
+    ) -> None:
         super().__init__(
-            f"line {line_index}: line number {line_number} is out of range (0-{MAX_LINE_NUMBER})",
+            f"line {line_index}: line number {line_number} is out of range (0-{maximum})",
             line_index=line_index,
             line_text=line_text,
         )

@@ -224,6 +224,15 @@ def _listing_to_bytes(listing: str, encoding: str) -> bytes:
     "behind some early-1980s commercial programs, so their de-tokenised "
     "source re-tokenises byte-identically.",
 )
+@click.option(
+    "--dialect",
+    type=click.Choice(["ii", "2", "v", "5"]),
+    default="ii",
+    show_default=True,
+    help='BBC BASIC dialect, as a Roman or Arabic numeral. Use "v" (or "5") to '
+    "crunch as Archimedes / RISC OS BASIC does: its &C6/&C7/&C8 escape tokens "
+    "(CASE, SYS, ORIGIN, ...) and line numbers up to 65279.",
+)
 def tokenise(
     input_stream,
     output_stream,
@@ -231,6 +240,7 @@ def tokenise(
     start: int | None,
     step: int | None,
     crunch: str,
+    dialect: str,
 ) -> None:
     """Tokenise BBC BASIC source text into a stored program.
 
@@ -254,14 +264,24 @@ def tokenise(
     ``rom`` is byte-exact to the BBC BASIC ROM. Use it only to regenerate
     such a program byte-for-byte from its de-tokenised source.
 
+    Pass ``--dialect v`` (or ``--dialect 5``) for Archimedes / RISC OS
+    BASIC V, crunched as the RISC OS BASIC module does; a listing made with
+    ``detokenise --dialect v`` re-tokenises to the original bytes.
+
     INPUT is read in --encoding (``utf-8`` by default, for source authored
     in a modern editor; pass ``acorn`` for the BBC character set, e.g.
     source taken straight off a disc image).
     """
+    from oaknut.basic import BASIC_II, BASIC_V
     from oaknut.basic import tokenise as tokenise_source
 
+    if crunch != "rom" and dialect in ("v", "5"):
+        raise click.UsageError("--crunch greedy is a BASIC II tokeniser; it cannot crunch BASIC V")
+    selected_dialect = BASIC_V if dialect in ("v", "5") else BASIC_II
     source = _source_to_code_points(input_stream.read(), encoding)
-    output_stream.write(tokenise_source(source, start=start, step=step, crunch=crunch))
+    output_stream.write(
+        tokenise_source(source, start=start, step=step, crunch=crunch, dialect=selected_dialect)
+    )
 
 
 @cli.command()

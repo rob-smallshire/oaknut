@@ -150,3 +150,21 @@ class TestNeverRaises:
         # Must classify, never throw, whatever the input.
         result = detect(blob)
         assert isinstance(result.verdict, Verdict)
+
+
+class TestBasicVLineNumbers:
+    """BASIC V stores line numbers up to 65279, whose high byte has the top bit set."""
+
+    def test_lines_above_32767_are_lines_not_a_terminator(self):
+        from oaknut.basic import BASIC_V, tokenise
+
+        program = tokenise("10PRINT 1\n32770PRINT 2\n40130END\n", dialect=BASIC_V)
+        detection = detect(program)
+        assert detection.verdict is Verdict.BASIC
+        assert (detection.line_count, detection.last_line) == (3, 40130)
+        assert any("above 32767" in note for note in detection.notes)
+
+    def test_data_after_a_tampered_terminator_is_still_trailing(self):
+        detection = detect(b"\x0d\x00\x0a\x07\xf4\x20\x41\x0d\xf2\x99\x0d\x00")
+        assert detection.verdict is Verdict.BASIC_TRAILING
+        assert detection.trailing_length == 3

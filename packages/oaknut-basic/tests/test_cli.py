@@ -413,3 +413,26 @@ class TestTokeniseDetokeniseRoundTrip:
         assert listing.exit_code == 0
         # Default UTF-8 output: host-native LF line endings.
         assert listing.stdout_bytes == b"10 PRINT\n20 GOTO 10\n"
+
+
+class TestTokeniseDialect:
+    """``tokenise --dialect v`` crunches BASIC V (#45)."""
+
+    _SYS = bytes([0x0D, 0x00, 0x0A, 0x09, 0xC8, 0x99, 0x20, 0x58, 0x25, 0x0D, 0xFF])
+
+    def test_dialect_v_writes_escape_tokens(self):
+        result = CliRunner().invoke(cli, ["tokenise", "--dialect", "v"], input=b"10SYS X%\n")
+        assert result.exit_code == 0, result.output
+        assert result.stdout_bytes == self._SYS
+
+    def test_detokenise_and_tokenise_round_trip(self):
+        listing = CliRunner().invoke(cli, ["detokenise", "--dialect", "5"], input=self._SYS)
+        result = CliRunner().invoke(cli, ["tokenise", "--dialect", "5"], input=listing.stdout_bytes)
+        assert result.stdout_bytes == self._SYS
+
+    def test_greedy_crunch_is_refused_for_basic_v(self):
+        result = CliRunner().invoke(
+            cli, ["tokenise", "--dialect", "v", "--crunch", "greedy"], input=b"10PRINT\n"
+        )
+        assert result.exit_code != 0
+        assert "BASIC II" in result.output
