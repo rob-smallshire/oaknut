@@ -52,6 +52,16 @@ from oaknut.filesystem.coordinator import (
     identify,
     survey,
 )
+from oaknut.filesystem.copy import (
+    CopyError,
+    CopyPlan,
+    DirectoryCopy,
+    FileCopy,
+    apply_copy,
+    destination_access,
+    plan_copy,
+    wildcard_matcher,
+)
 from oaknut.filesystem.decoder import DecodedImage, ImageDecoder
 from oaknut.filesystem.exceptions import (
     BeebScsiConfigError,
@@ -93,6 +103,15 @@ from oaknut.filesystem.reader import ImageReader, ImageSource, reader_for
 __version__ = "13.6.1"
 
 __all__ = [
+    # copying
+    "CopyError",
+    "CopyPlan",
+    "DirectoryCopy",
+    "FileCopy",
+    "apply_copy",
+    "destination_access",
+    "plan_copy",
+    "wildcard_matcher",
     # contract
     "Filesystem",
     "FILESYSTEM_KIND",

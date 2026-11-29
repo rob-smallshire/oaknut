@@ -240,10 +240,47 @@ Image decoders
    :members:
 
 
+Copying between mounts
+----------------------
+
+A copy runs in two phases: :func:`~oaknut.filesystem.plan_copy` reads
+everything it needs from the source into a
+:class:`~oaknut.filesystem.CopyPlan`, and
+:func:`~oaknut.filesystem.apply_copy` writes that plan to the destination.
+The source is fully read before anything is written, so a copy within one
+image is safe. Metadata crosses through the capabilities, so each
+destination re-encodes a filetype or datestamp in its own form.
+
+Each copied file and directory keeps the datestamp of the object it was
+copied from, as RISC OS ``*Copy`` does by default; an object with none to
+carry is datestamped as new. Passing ``datestamp=`` to
+:func:`~oaknut.filesystem.apply_copy` restamps everything written instead,
+like ``*Copy``'s ``S`` option.
+
+.. autofunction:: oaknut.filesystem.plan_copy
+
+.. autofunction:: oaknut.filesystem.apply_copy
+
+.. autoclass:: oaknut.filesystem.CopyPlan
+   :members:
+
+.. autoclass:: oaknut.filesystem.DirectoryCopy
+   :members:
+
+.. autoclass:: oaknut.filesystem.FileCopy
+   :members:
+
+.. autofunction:: oaknut.filesystem.destination_access
+
+.. autofunction:: oaknut.filesystem.wildcard_matcher
+
+
 Exceptions
 ----------
 
 .. autoexception:: oaknut.filesystem.FilesystemError
+
+.. autoexception:: oaknut.filesystem.CopyError
 
 .. autoexception:: oaknut.filesystem.GeometryError
 
