@@ -2345,9 +2345,11 @@ class ADFS:
         """
         from oaknut.file import BootOption
 
+        option = int(BootOption(value))
         if self._map is not None:
-            raise ADFSError("setting the boot option on New Map discs is not yet supported")
-        self._fsm.set_boot_option(int(BootOption(value)))
+            self._map.set_boot_option(option)
+        else:
+            self._fsm.set_boot_option(option)
 
     @property
     def free_space(self) -> int:

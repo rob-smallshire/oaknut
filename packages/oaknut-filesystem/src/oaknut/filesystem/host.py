@@ -19,10 +19,24 @@ Datestamps are **preserved** in both directions:
   date beside the addresses, so it always takes one.
 
 Passing ``datestamp=`` restamps every object an import writes instead.
+
+With traditional INF sidecars, the Stardot specification's extra info
+fields carry what has no other home, as Disc Image Manager arranges it:
+
+- ``!BOOT``'s sidecar carries the boot option as ``OPT4``;
+- an export of a whole disc writes a *drive attribute file* beside the
+  export directory (``out.inf`` for ``out``), with ``TITLE`` and ``OPT``;
+- each directory of a hierarchical filesystem gets an attribute file
+  beside it with its Acorn name, access and (where directories have one)
+  ``DIRTITLE``.
+
+Import applies these where the destination can hold them, and checks a
+file's ``CRC`` or ``CRC32``, reporting a mismatch to *warn*.
 """
 
 from __future__ import annotations
 
+import binascii
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -31,20 +45,27 @@ from pathlib import Path
 from oaknut.exception import ExitCode
 from oaknut.file import (
     AcornMeta,
+    BootOption,
     FSError,
     MetaFormat,
     acorn_to_host_filename,
+    export_directory_metadata,
     host_to_acorn_filename,
+    import_directory_metadata,
 )
 from oaknut.filesystem.capabilities import (
     AcornMetadata,
+    Bootable,
     Datestamped,
+    DirectoryTitled,
     Filetyped,
     HierarchicalDirectories,
     Lens,
     MetadataLensed,
+    Titled,
 )
 from oaknut.filesystem.copy import destination_access
+from oaknut.filesystem.exceptions import InvalidTitleError
 
 __all__ = [
     "export_datestamp",
@@ -54,6 +75,9 @@ __all__ = [
     "import_host_file",
     "import_host_tree",
 ]
+
+#: The name a drive attribute file records for the disc's root.
+_DRIVE_NAME = "$"
 
 
 def _name_encoding(mount) -> str:
@@ -153,6 +177,10 @@ def export_host_tree(
     the Econet owner for PiEconetBridge formats; *typed_metadata* chooses
     the type-date reading of load/exec (defaulting to the mount's lens).
     Each host file and directory takes its source's datestamp as mtime.
+    With :attr:`~oaknut.file.MetaFormat.INF_TRAD`, directories get
+    attribute files, ``!BOOT`` carries ``OPT4``, and an export of the root
+    writes the drive attribute file beside *host_dirpath* (see the module
+    notes).
 
     A directory or file the image cannot supply is skipped, reported to
     *warn*, and counted; the count is returned. *on_exported* receives the
@@ -175,7 +203,58 @@ def export_host_tree(
         when = export_datestamp(mount, path, typed_metadata=typed_metadata)
         if when is not None:
             set_host_datestamp(host_dirpath, when)
+    if meta_format == MetaFormat.INF_TRAD and path == mount.path_root() and host_dirpath.is_dir():
+        _export_drive_metadata(mount, host_dirpath)
     return unexported
+
+
+def _export_drive_metadata(mount, host_dirpath: Path) -> None:
+    """Write the drive attribute file beside *host_dirpath*: title and boot option."""
+    extras = {}
+    if isinstance(mount, Titled):
+        extras["TITLE"] = mount.title
+    if isinstance(mount, Bootable):
+        extras["OPT"] = str(int(mount.boot_option))
+    if not extras:
+        return
+    resolved_dirpath = host_dirpath.resolve()
+    if not resolved_dirpath.name:
+        return  # the host's own root has nowhere beside it
+    access = None
+    if isinstance(mount, HierarchicalDirectories) and isinstance(mount, AcornMetadata):
+        access = mount.acorn_meta(mount.path_root()).access
+    export_directory_metadata(
+        resolved_dirpath,
+        AcornMeta(access=access, extras=extras),
+        filename=_DRIVE_NAME,
+        name_encoding=_name_encoding(mount),
+    )
+
+
+def _export_directory_metadata(mount, path: str, name: str, host_dirpath: Path) -> None:
+    """Write the attribute file for the exported directory *path*."""
+    access = mount.acorn_meta(path).access if isinstance(mount, AcornMetadata) else None
+    extras = {}
+    if isinstance(mount, DirectoryTitled):
+        extras["DIRTITLE"] = mount.directory_title(path)
+    export_directory_metadata(
+        host_dirpath,
+        AcornMeta(access=access, extras=extras),
+        filename=name,
+        name_encoding=_name_encoding(mount),
+    )
+
+
+def _boot_filepath(mount) -> str | None:
+    """The in-image path of the boot file whose sidecar carries ``OPT4``."""
+    if not isinstance(mount, Bootable):
+        return None
+    return mount.join(mount.path_root(), "!BOOT")
+
+
+def _is_boot_file(mount, path: str) -> bool:
+    boot_path = _boot_filepath(mount)
+    return boot_path is not None and path.casefold() == boot_path.casefold()
 
 
 def _export_directory(
@@ -212,6 +291,12 @@ def _export_directory(
             when = export_datestamp(mount, child.path, typed_metadata=typed_metadata)
             if when is not None and child_host_path.is_dir():
                 set_host_datestamp(child_host_path, when)
+            if (
+                meta_format == MetaFormat.INF_TRAD
+                and isinstance(mount, HierarchicalDirectories)
+                and child_host_path.is_dir()
+            ):
+                _export_directory_metadata(mount, child.path, child.name, child_host_path)
             continue
         try:
             _export_file(
@@ -242,6 +327,8 @@ def _export_file(
         meta = mount.acorn_meta(path)
     else:
         meta = AcornMeta(load_address=None, exec_address=None, access=0)
+    if _is_boot_file(mount, path):
+        meta = replace(meta, extras={**meta.extras, "OPT4": str(int(mount.boot_option))})
     lens_typed = typed_metadata
     if lens_typed is None:
         lens_typed = not isinstance(mount, Filetyped) or _typed_by_default(mount)
@@ -313,7 +400,9 @@ def import_host_file(
     *load_address* / *exec_address* override the metadata's. The access is
     the metadata's when it gives one, else what the write establishes,
     then edited by *access_override*. *filetype* and *datestamp* override
-    the type and date.
+    the type and date. The metadata's ``CRC`` or ``CRC32`` is checked
+    against *data*, and ``OPT4`` on the boot file sets the boot option;
+    a mismatch, or an option the disc cannot take, goes to *warn*.
     """
     _check_typestamp(mount, filetype, datestamp)
     if load_address is not None:
@@ -344,6 +433,56 @@ def import_host_file(
     when = datestamp if datestamp is not None else preserved
     if when is not None:
         mount.set_datestamp(target, when)
+    _check_crcs(meta.extras, data, target, warn)
+    if "OPT4" in meta.extras and _is_boot_file(mount, target):
+        _set_boot_option(mount, meta.extras["OPT4"], f"{target}: OPT4", warn)
+
+
+#: The CRCs an INF may carry: key, algorithm, hex digits.
+_INF_CRCS = (
+    ("CRC", lambda data: binascii.crc_hqx(data, 0), 4),
+    ("CRC32", binascii.crc32, 8),
+)
+
+
+def _check_crcs(extras, data: bytes, target: str, warn) -> None:
+    """Report to *warn* any CRC in *extras* that *data* does not match."""
+    for key, algorithm, digits in _INF_CRCS:
+        if key not in extras:
+            continue
+        try:
+            expected = int(extras[key], 16)
+        except ValueError:
+            _warn(warn, f"{target}: unreadable {key} {extras[key]!r}")
+            continue
+        actual = algorithm(data)
+        if expected != actual:
+            _warn(
+                warn,
+                f"{target}: {key} {expected:0{digits}X} does not match the data "
+                f"({actual:0{digits}X})",
+            )
+
+
+def _set_boot_option(mount, value: str, source: str, warn) -> None:
+    """Set the boot option *value* (decimal text) from *source*, else warn."""
+    try:
+        option = BootOption(int(value))
+    except ValueError:
+        _warn(warn, f"{source}: {value!r} is not a boot option")
+        return
+    try:
+        mount.set_boot_option(option)
+    except FSError as exc:
+        _warn(warn, f"{source}: {exc}")
+
+
+def _set_title(setter, title: str, source: str, warn) -> None:
+    """Apply *title* through *setter*, or warn if the filesystem refuses it."""
+    try:
+        setter(title)
+    except InvalidTitleError as exc:
+        _warn(warn, f"{source}: {exc}")
 
 
 def import_host_tree(
@@ -367,6 +506,12 @@ def import_host_tree(
     *datestamp* override the type and date of everything written, and a
     filesystem that cannot hold them rejects them before anything is
     written. *on_imported* receives the name of each file written.
+
+    Directory attribute files supply each directory's Acorn name, access
+    and ``DIRTITLE``. A drive attribute file beside *host_dirpath* gives
+    the disc title and ``OPT`` boot option when *path* is the root, or
+    the title of the directory *path* otherwise. A value the destination
+    cannot hold is reported to *warn* and skipped.
     """
     from oaknut.file import DEFAULT_IMPORT_META_FORMATS
 
@@ -381,6 +526,33 @@ def import_host_tree(
         warn=warn,
         on_imported=on_imported,
     )
+    drive_meta = import_directory_metadata(
+        Path(host_dirpath).resolve(), name_encoding=_name_encoding(mount)
+    )
+    if drive_meta is not None:
+        _import_drive_metadata(mount, path, drive_meta, warn)
+
+
+def _import_drive_metadata(mount, path: str, meta: AcornMeta, warn) -> None:
+    """Apply a drive attribute file's title and boot option to *path*."""
+    title = meta.extras.get("TITLE", meta.extras.get("DIRTITLE"))
+    if path == mount.path_root():
+        if title is not None and isinstance(mount, Titled):
+            _set_title(mount.set_title, title, "TITLE", warn)
+        if "OPT" in meta.extras and isinstance(mount, Bootable):
+            _set_boot_option(mount, meta.extras["OPT"], "OPT", warn)
+    elif title is not None and isinstance(mount, DirectoryTitled):
+        _set_title(lambda t: mount.set_directory_title(path, t), title, f"{path}: TITLE", warn)
+
+
+def _import_directory_metadata(mount, path: str, meta: AcornMeta, warn) -> None:
+    """Apply a directory attribute file's access and title to *path*."""
+    if meta.access is not None and isinstance(mount, AcornMetadata):
+        access = destination_access(mount, meta.access, warn=warn)
+        mount.set_acorn_meta(path, AcornMeta(load_address=None, exec_address=None, access=access))
+    title = meta.extras.get("DIRTITLE", meta.extras.get("TITLE"))
+    if title is not None and isinstance(mount, DirectoryTitled):
+        _set_title(lambda t: mount.set_directory_title(path, t), title, f"{path}: DIRTITLE", warn)
 
 
 def _import_directory(
@@ -416,10 +588,17 @@ def _import_directory(
             if on_imported is not None:
                 on_imported(leaf)
         elif entry.is_dir():
+            dir_meta = None
             if flat:
                 sub = path  # a flat catalogue gathers files into one directory
             else:
-                sub = mount.join(path, host_to_acorn_filename(entry.name))
+                dir_meta = import_directory_metadata(entry, name_encoding=_name_encoding(mount))
+                # As for files, the attribute file's name recovers one the
+                # host name may have transliterated.
+                sidecar_leaf = (
+                    dir_meta.name.rsplit(".", 1)[-1] if dir_meta and dir_meta.name else None
+                )
+                sub = mount.join(path, sidecar_leaf or host_to_acorn_filename(entry.name))
                 when = datestamp
                 if when is None and _keeps_host_dates(mount):
                     when = host_datestamp(entry)
@@ -438,6 +617,9 @@ def _import_directory(
                 warn=warn,
                 on_imported=on_imported,
             )
+            # After its contents, so a lock cannot stand in their way.
+            if dir_meta is not None:
+                _import_directory_metadata(mount, sub, dir_meta, warn)
 
 
 def _check_typestamp(mount, filetype, datestamp) -> None:

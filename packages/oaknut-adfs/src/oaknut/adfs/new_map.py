@@ -914,6 +914,21 @@ class NewMap:
         self._dr = replace(self._dr, disc_name=encoded.rstrip(b"\x00").decode("latin-1"))
         self._refresh_zone(0)
 
+    def set_boot_option(self, option: int) -> None:
+        """Rewrite the disc record's boot option (``*OPT 4``, 0–3).
+
+        As FileCore's ``WriteBootOption`` (s/FileCore60) does, this stores
+        the option in zone 0's disc record only, refreshes zone 0's check
+        byte and re-duplicates the map. The boot block's partial disc
+        record is left alone. Setting the option the disc already has
+        changes nothing.
+        """
+        if option == self._dr.boot_option:
+            return
+        self._map[_DISC_RECORD_OFFSET + 0x07] = option
+        self._dr = replace(self._dr, boot_option=option)
+        self._refresh_zone(0)
+
     def _refresh_zone(self, zone: int) -> None:
         """Recompute a zone's check byte and re-duplicate it, without touching the bitmap."""
         secsize = self._dr.sector_size

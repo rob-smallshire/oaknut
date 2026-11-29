@@ -26,9 +26,11 @@ def test_stat_sizes_the_image_and_says_why(runner: CliRunner, tmp_path):
 
 def test_freemap_covers_the_sectors_that_exist(runner: CliRunner, tmp_path):
     image = _trimmed_to_40_tracks(runner, tmp_path)
-    result = runner.invoke(cli, ["freemap", str(image)])
+    result = runner.invoke(cli, ["freemap", "--report", "summary", str(image)])
     assert result.exit_code == 0, result.output
-    assert "Free: 398 of 400 sectors" in result.output
+    lines = dict(line.lstrip("# ").split("\t", 1) for line in result.output.splitlines())
+    assert lines["Sectors"] == "400"
+    assert lines["Free"] == "398"
 
 
 def test_validate_accepts_a_trimmed_image(runner: CliRunner, tmp_path):

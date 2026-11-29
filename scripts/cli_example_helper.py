@@ -91,7 +91,7 @@ CORPUS_ROOT = REPO_ROOT / "tests" / "data" / "images" / "cookbook"
 
 # disc subcommands that wear the @report_output decorator and
 # therefore benefit from `--as display` at capture time. Subcommands
-# not on this list (`cat`, `type`, `freemap`, `put`, `get`, `cp`,
+# not on this list (`cat`, `type`, `put`, `get`, `cp`,
 # `mv`, `rm`, `mkdir`, `chmod`, `lock`, `unlock`, `set-*`,
 # `validate`, `create`, `compact`, `dfs expand`, `afs init`,
 # `afs merge`, etc.) reject `--as` — passing it would make the recipe
@@ -104,6 +104,7 @@ _REPORT_SUBCOMMANDS = frozenset(
         "find",
         "gather",
         "storage-order",
+        "freemap",
         "title",
         "opt",
         "get-load",

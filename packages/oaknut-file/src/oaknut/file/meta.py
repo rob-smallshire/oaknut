@@ -7,7 +7,7 @@ filing systems.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -24,6 +24,15 @@ class AcornMeta:
             the source has no name. Populated by the import readers so an
             importer can recover a name the host filename may have
             transliterated; filesystem writes ignore it.
+        tape: The metadata source marked the file as from cassette (a
+            traditional INF's ``TAPE`` prefix), so its lock means
+            ``*RUN``-only rather than locked on disc. Filesystem writes
+            ignore it.
+        extras: A traditional INF's extra info fields (``CRC``, ``CRC32``,
+            ``OPT``, ``OPT4``, ``TITLE``, ``DIRTITLE``, ``DATETIME``, …)
+            by key, in their order on the line. Importers apply those the
+            destination can hold; exporters fill them for a traditional
+            INF to write.
     """
 
     load_address: int | None = None
@@ -31,6 +40,8 @@ class AcornMeta:
     access: int | None = None
     filetype: int | None = None
     name: str | None = None
+    tape: bool = False
+    extras: dict[str, str] = field(default_factory=dict)
 
     @property
     def has_metadata(self) -> bool:

@@ -36,7 +36,10 @@ from oaknut.basic.linenumber import decode_line_number
 from oaknut.basic.tokens import HEADER_LENGTH, LINE_NUMBER_TOKEN
 
 _CR = 0x0D
-_END_MARKER = 0xFF
+#: The BASIC ROM ends a program at &0D followed by any byte with bit 7
+#: set (it writes &FF, but tests only the top bit); line numbers stop at
+#: 32767, so no real line's high byte has it.
+_END_MARKER_BIT = 0x80
 _QUOTE = 0x22
 
 
@@ -175,7 +178,9 @@ def scan_program(data: bytes, *, dialect: Dialect = BASIC_II) -> Iterator[LineRe
 
     Args:
         data: A tokenised program as stored on disc or in memory,
-            terminated by the ``&0D &FF`` end marker.
+            terminated by the ``&0D &FF`` end marker — or ``&0D``
+            followed by any byte with its top bit set, as the BASIC ROM
+            accepts. Bytes after the end marker are ignored.
         dialect: The BBC BASIC variant whose token tables to use, passed
             through to :func:`scan`. Defaults to
             :data:`~oaknut.basic.BASIC_II`.
@@ -196,8 +201,8 @@ def scan_program(data: bytes, *, dialect: Dialect = BASIC_II) -> Iterator[LineRe
             raise MissingLineMarkerError(offset=i, found=data[i])
         if i + 1 >= n:
             raise TruncatedProgramError(offset=i, detail="line marker with no line number")
-        if data[i + 1] == _END_MARKER:
-            break
+        if data[i + 1] & _END_MARKER_BIT:
+            break  # anything after the end marker is not program
         if i + HEADER_LENGTH > n:
             raise TruncatedProgramError(offset=i, detail="incomplete line header")
         line_number = (data[i + 1] << 8) | data[i + 2]

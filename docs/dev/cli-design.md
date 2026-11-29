@@ -425,16 +425,7 @@ Plain `click.echo` — multi-line key/value pairs, scriptable. No table, no rich
 
 ### `freemap`
 
-ASCII row showing sector usage, something like:
-
-```
-Sectors: 0         100        200        300        400        500
-         ##########....###..##########........................##....
-                    ^^^^   ^^^^                                    ^^
-Free: 272 sectors in 4 regions (largest 200 contiguous)
-```
-
-Legend: `#` = used, `.` = free. At narrow terminals we scale (multiple sectors per char); at wide terminals we go 1:1. Rich handles terminal width detection via `Console().size.width`.
+A sector matrix (one cell per sector, `.` free and `█` used, in rows sized to the terminal), then a `summary` report (sectors, free sectors, free regions, largest region) and a `regions` report (one row per free region: start sector and length). `--as tsv` and `--as json` produce only `summary` and `regions`, since the matrix is cosmetic.
 
 ### `validate`
 

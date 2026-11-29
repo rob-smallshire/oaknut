@@ -3158,37 +3158,37 @@ class TestFreemap:
         return cells
 
     def test_freemap_dfs(self, runner: CliRunner, dfs_image_filepath: Path) -> None:
-        result = runner.invoke(cli, ["freemap", str(dfs_image_filepath)])
+        result = runner.invoke(cli, ["freemap", "--as", "display", str(dfs_image_filepath)])
         assert result.exit_code == 0
-        assert "Free:" in result.output
+        assert "Free space" in result.output
         assert "█" in result.output or "." in result.output
 
     def test_freemap_dfs_matrix_covers_every_sector(
         self, runner: CliRunner, dfs_image_filepath: Path
     ) -> None:
         """80T SSD = 800 sectors; the matrix renders one glyph per sector."""
-        result = runner.invoke(cli, ["freemap", str(dfs_image_filepath)])
+        result = runner.invoke(cli, ["freemap", "--as", "display", str(dfs_image_filepath)])
         assert result.exit_code == 0
         assert self._matrix_cell_count(result.output) == 800
 
     def test_freemap_adfs(self, runner: CliRunner, adfs_image_filepath: Path) -> None:
-        result = runner.invoke(cli, ["freemap", str(adfs_image_filepath)])
+        result = runner.invoke(cli, ["freemap", "--as", "display", str(adfs_image_filepath)])
         assert result.exit_code == 0
-        assert "Free:" in result.output
-        assert "region" in result.output
+        assert "Free space" in result.output
+        assert "Free regions" in result.output
 
     def test_freemap_adfs_matrix_covers_every_sector(
         self, runner: CliRunner, adfs_image_filepath: Path
     ) -> None:
         """ADFS-L = 80 × 2 × 16 = 2560 sectors, each a cell in the matrix."""
-        result = runner.invoke(cli, ["freemap", str(adfs_image_filepath)])
+        result = runner.invoke(cli, ["freemap", "--as", "display", str(adfs_image_filepath)])
         assert result.exit_code == 0
         assert self._matrix_cell_count(result.output) == 2560
 
     def test_freemap_afs(self, runner: CliRunner, afs_image_filepath: Path) -> None:
-        result = runner.invoke(cli, ["freemap", f"{afs_image_filepath}:afs:"])
+        result = runner.invoke(cli, ["freemap", "--as", "display", f"{afs_image_filepath}:afs:"])
         assert result.exit_code == 0
-        assert "Free:" in result.output
+        assert "Free space" in result.output
         # AFS renders the same sector matrix now — no per-cylinder shading.
         assert "█" in result.output or "." in result.output
         assert "░" not in result.output and "▒" not in result.output
@@ -3199,7 +3199,7 @@ class TestFreemap:
         dat_filepath = tmp_path / "orphan.dat"
         dat_filepath.write_bytes(b"\x00" * 4096)
 
-        result = runner.invoke(cli, ["freemap", str(dat_filepath)])
+        result = runner.invoke(cli, ["freemap", "--as", "display", str(dat_filepath)])
         assert result.exit_code != 0
         # No raw stdlib traceback should reach the user.
         assert "Traceback" not in result.output
