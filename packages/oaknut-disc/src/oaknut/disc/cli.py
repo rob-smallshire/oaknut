@@ -1658,14 +1658,15 @@ def get(
     attributes; ``filename-riscos``/``filename-loadexec`` encode it into
     the host filename; ``none`` drops it entirely. See
     :doc:`/cli/conventions/metadata` for the full mapping and
-    trade-offs.
+    trade-offs. The host file's modification time is set from the file's
+    datestamp, read as UTC.
 
     Under ``filename-riscos``, ``--metadata-lens`` decides whether a
     load address carrying the RISC OS filetype marker is written as a
     ``,xxx`` filetype (the ``type-date`` reading) or as ``,load-exec``.
     """
-    from oaknut.file import AcornMeta, MetaFormat, export_with_metadata
-    from oaknut.filesystem import AcornMetadata, Lens
+    from oaknut.file import MetaFormat
+    from oaknut.filesystem import Lens, export_host_file
 
     _outer_filepath, path = parse_compound_path(compound_path)
     if not path:
@@ -1682,18 +1683,10 @@ def get(
     if entry.is_dir:
         raise FSError(f"'{target}' is a directory", exit_code=ExitCode.OS_FILE)
 
-    data = mount.read_bytes(target)
-
     # Stdout mode.
     if host_path is not None and str(host_path) == "-":
-        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.write(mount.read_bytes(target))
         return
-
-    # Acorn metadata travels with the data when the filesystem carries it.
-    if isinstance(mount, AcornMetadata):
-        meta = mount.acorn_meta(target)
-    else:
-        meta = AcornMeta(load_address=None, exec_address=None, access=0)
 
     if host_path is None:
         host_path = Path(entry.name)
@@ -1704,14 +1697,12 @@ def get(
     else:
         resolved_meta_format = MetaFormat(meta_format)
 
-    export_with_metadata(
-        data,
+    export_host_file(
+        mount,
+        target,
         host_path,
-        meta,
         meta_format=resolved_meta_format,
         owner=owner,
-        filename=entry.name,
-        name_encoding=_name_encoding(mount),
         typed_metadata=_resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE,
     )
 
@@ -1803,28 +1794,24 @@ def _put_target(
     return inner_path
 
 
-def _apply_typestamp(mount, filesystem_name: str, target: str, filetype, when) -> None:
-    """Apply parsed filetype / datestamp overrides to a written file.
+def _check_typestamp(mount, filesystem_name: str, filetype, when) -> None:
+    """Refuse a filetype or datestamp override the filesystem cannot hold.
 
-    Raises a clean :class:`FSError` when the filesystem lacks the
-    matching capability, so an override on (say) DFS fails informatively.
+    Checked before anything is written, so an override on (say) DFS fails
+    informatively and leaves the image untouched.
     """
     from oaknut.filesystem import Datestamped, Filetyped
 
-    if filetype is not None:
-        if not isinstance(mount, Filetyped):
-            raise FSError(
-                f"{filesystem_name} files carry no filetype",
-                exit_code=ExitCode.OS_FILE,
-            )
-        mount.set_filetype(target, filetype)
-    if when is not None:
-        if not isinstance(mount, Datestamped):
-            raise FSError(
-                f"{filesystem_name} files carry no datestamp",
-                exit_code=ExitCode.OS_FILE,
-            )
-        mount.set_datestamp(target, when)
+    if filetype is not None and not isinstance(mount, Filetyped):
+        raise FSError(
+            f"{filesystem_name} files carry no filetype",
+            exit_code=ExitCode.OS_FILE,
+        )
+    if when is not None and not isinstance(mount, Datestamped):
+        raise FSError(
+            f"{filesystem_name} files carry no datestamp",
+            exit_code=ExitCode.OS_FILE,
+        )
 
 
 def _is_locked(mount, path: str) -> bool:
@@ -1932,8 +1919,9 @@ def put(
 
     When ``HOST_PATH`` is ``-``, or is omitted while stdin is piped,
     the raw bytes are read from stdin with no metadata-sidecar lookup;
-    supply ``--load`` / ``--exec`` to set the addresses, otherwise they
-    default to ``0``, as for a host file with no sidecar. This lets
+    supply ``--load`` / ``--exec`` to set the addresses. Otherwise the
+    file gets what the filesystem gives a new file — a Data (&FFD) type
+    dated now on a RISC OS ADFS disc, zero addresses elsewhere. This lets
     ``... | disc put img:$.F`` work without a trailing ``-``; omitting
     ``HOST_PATH`` at an interactive terminal,
     with nothing to read, is an error. Otherwise ``HOST_PATH`` names
@@ -1952,7 +1940,7 @@ def put(
     full mapping and trade-offs.
     """
     from oaknut.file import AcornMeta, parse_address
-    from oaknut.filesystem import AcornMetadata
+    from oaknut.filesystem import import_host_file
 
     access_override = _access_override(access_spec)
     _outer_filepath, path = parse_compound_path(compound_path)
@@ -1966,10 +1954,8 @@ def put(
         raise click.UsageError("--filetype/--datestamp cannot be combined with --load/--exec")
     filetype_number, when = _parse_typestamp_options(filetype, datestamp)
     host_path = Path(host_path) if host_path is not None else None
-
-    # With no --load/--exec, addresses default to 0, the same whether the
-    # data comes from stdin or a host file without a sidecar.
-    _DEFAULT_ADDR = 0
+    explicit_load = parse_address(load_address) if load_address else None
+    explicit_exec = parse_address(exec_address) if exec_address else None
 
     # Read data. An explicit "-" always means stdin; omitting HOST_PATH
     # reads stdin too when it is piped, so `... | disc put img:$.F` works
@@ -1981,13 +1967,12 @@ def put(
     # Candidate leaf names for a directory destination, lowest priority last:
     # the sidecar's Acorn name (a host filename may have transliterated it),
     # then the host filename (with any filename-encoded suffix stripped).
-    sidecar_name: str | None = None
-    sidecar_access: int | None = None
+    # With no metadata source and no --load/--exec, addresses default to 0,
+    # the same whether the data comes from stdin or a bare host file.
+    meta = AcornMeta()
     host_leaf: str | None = None
     if read_stdin:
         data = sys.stdin.buffer.read()
-        resolved_load = parse_address(load_address) if load_address else _DEFAULT_ADDR
-        resolved_exec = parse_address(exec_address) if exec_address else _DEFAULT_ADDR
     elif host_path is None:
         raise click.ClickException("HOST_PATH is required (or use - for stdin)")
 
@@ -2014,20 +1999,12 @@ def put(
                 name_encoding=_name_encoding(mount),
             )
             data = host_path.read_bytes()
-            resolved_load = (
-                parse_address(load_address) if load_address else (meta.load_address or 0)
-            )
-            resolved_exec = (
-                parse_address(exec_address) if exec_address else (meta.exec_address or 0)
-            )
-            sidecar_name = meta.name
-            sidecar_access = meta.access
             host_leaf = host_path.name.split(",", 1)[0]
         target = _put_target(
             mount,
             resolved.path,
             name_option=name_option,
-            sidecar_name=sidecar_name,
+            sidecar_name=meta.name,
             host_leaf=host_leaf,
         )
         # A locked destination is replaced only when forced, as with cp -f.
@@ -2039,26 +2016,20 @@ def put(
                     f"'{target}' is locked; use -f to replace it",
                     exit_code=ExitCode.NO_PERM,
                 )
-        # The generic write carries no addresses; set them after, when the
-        # filesystem records Acorn metadata (DFS/ADFS/AFS). The access is the
-        # sidecar's when it gives one, else what the write established (the
-        # default for a new file, the old access for a replaced one).
-        mount.write_bytes(target, data)
-        if isinstance(mount, AcornMetadata):
-            access = mount.acorn_meta(target).access
-            if sidecar_access is not None:
-                access = _destination_access(mount, sidecar_access)
-            if access_override is not None:
-                access = _destination_access(mount, access or 0, override=access_override)
-            mount.set_acorn_meta(
-                target,
-                AcornMeta(
-                    load_address=resolved_load,
-                    exec_address=resolved_exec,
-                    access=access,
-                ),
-            )
-        _apply_typestamp(mount, resolved.filesystem, target, filetype_number, when)
+        _check_typestamp(mount, resolved.filesystem, filetype_number, when)
+        import_host_file(
+            mount,
+            target,
+            data,
+            meta,
+            host_filepath=None if read_stdin else host_path,
+            load_address=explicit_load,
+            exec_address=explicit_exec,
+            access_override=access_override,
+            filetype=filetype_number,
+            datestamp=when,
+            warn=_print_access_warning,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -2228,6 +2199,12 @@ _alias("*RENAME", "mv")
 )
 @_wildcards_option
 @_access_option
+@click.option(
+    "--datestamp",
+    default=None,
+    help="Restamp everything copied: 'now' or an ISO 8601 local time "
+    "(by default each copy keeps its source's datestamp).",
+)
 @source_dest_force_options
 def cp(
     src: str,
@@ -2236,6 +2213,7 @@ def cp(
     recursive: bool,
     wildcards: bool,
     access_spec: str | None,
+    datestamp: str | None,
     source_force_filesystem: str | None,
     source_force_geometry: str | None,
     dest_force_filesystem: str | None,
@@ -2265,6 +2243,11 @@ def cp(
     ADFS↔AFS copy. Where ADFS must choose (it cannot hold both a real
     address and a datestamp in the one field), the datestamp wins.
 
+    Every file and directory keeps the datestamp of the object it was
+    copied from, as RISC OS ``*Copy`` does; one with no datestamp to carry
+    is datestamped as new. ``--datestamp`` restamps everything copied
+    instead — ``now`` or an ISO 8601 time — like ``*Copy``'s ``S`` option.
+
     ``--access`` sets the access of every file copied, in ``disc chmod``'s
     syntax: an absolute value replaces the access the copy would give,
     an incremental one edits it (``--access +/R`` grants public read).
@@ -2278,6 +2261,7 @@ def cp(
         recursive=recursive,
         wildcards=wildcards,
         access_override=access_override,
+        datestamp=_parse_datestamp(datestamp) if datestamp is not None else None,
         source_force_filesystem=source_force_filesystem,
         source_force_geometry=source_force_geometry,
         dest_force_filesystem=dest_force_filesystem,
@@ -2298,10 +2282,9 @@ def _matcher(mount):
     while a DOS one would use ``*`` and ``?``. A mount that declares no
     syntax falls back to Unix wildcards.
     """
-    from oaknut.filesystem import WildcardMatching
-    from oaknut.filesystem.wildcards import UNIX_MATCHER
+    from oaknut.filesystem import wildcard_matcher
 
-    return mount if isinstance(mount, WildcardMatching) else UNIX_MATCHER
+    return wildcard_matcher(mount)
 
 
 def _split_parent_leaf(bare: str) -> tuple[str, str]:
@@ -2408,23 +2391,18 @@ def _destination_access(mount, access, *, is_directory: bool = False, override=N
     access-spec transform (see :func:`~oaknut.file.parse_access_spec`). A
     mount without an access convention takes the value as given.
     """
-    from oaknut.file import Access, AccessContext, translate_access
+    from oaknut.filesystem import destination_access
 
+    return destination_access(
+        mount, access, is_directory=is_directory, override=override, warn=_print_access_warning
+    )
+
+
+def _print_access_warning(message: str) -> None:
+    """Report a lossy access translation on stderr."""
     from .console import print_warning
 
-    convention = getattr(mount, "access_convention", None)
-    if convention is None:
-        result = Access(access)
-        return int(override(result) if override is not None else result)
-    return int(
-        translate_access(
-            Access(access),
-            destination=convention,
-            context=AccessContext(is_directory=is_directory),
-            override=override,
-            warn=lambda message: print_warning(f"warning: {message}"),
-        )
-    )
+    print_warning(f"warning: {message}")
 
 
 def _mutate_access(
@@ -2498,6 +2476,7 @@ def _cp_dispatch(
     recursive: bool,
     wildcards: bool = True,
     access_override=None,
+    datestamp=None,
     source_force_filesystem: str | None = None,
     source_force_geometry: str | None = None,
     dest_force_filesystem: str | None = None,
@@ -2528,424 +2507,36 @@ def _cp_dispatch(
         ) as dst_resolved,
     ):
         src_mount = src_resolved.mount
+        from oaknut.filesystem import apply_copy, plan_copy
+
         dst_mount = dst_resolved.mount
         dst_bare, dst_slash = _dst_ends_slash(dst_resolved.path)
 
-        items = _collect_copy_items(
+        plan = plan_copy(
             src_mount,
             src_resolved.path,
-            dst_mount=dst_mount,
-            dst_bare=dst_bare,
-            dst_slash=dst_slash,
+            dst_mount,
+            dst_bare,
+            into_directory=dst_slash,
             recursive=recursive,
             wildcards=wildcards,
         )
-        items = _in_global_storage_order(src_mount, items)
-
-        for item in items:
-            if item["kind"] == "mkdir":
-                _ensure_dir_chain(dst_mount, item["dst"])
-            elif item["kind"] == "file":
-                _write_copy_item(
-                    dst_mount, item["dst"], item, force, access_override=access_override
-                )
-
-
-def _collect_copy_items(
-    src_mount,
-    src_bare: str,
-    *,
-    dst_mount,
-    dst_bare: str,
-    dst_slash: bool,
-    recursive: bool,
-    wildcards: bool = True,
-) -> list[dict]:
-    """Walk the source side once, returning a plan of copy items.
-
-    Each item is either ``{"kind": "mkdir", "dst": path}`` or
-    ``{"kind": "file", "dst": path, "data": bytes, "load": int,
-    "exec": int, "access": int}``. The plan is linear; the write phase
-    executes items in order.
-    """
-    items: list[dict] = []
-    src_is_dfs = _uses_dfs_paths(src_mount)
-    dst_is_dfs = _uses_dfs_paths(dst_mount)
-
-    if wildcards and _matcher(src_mount).is_pattern(src_bare):
-        matches = _expand_glob(src_mount, src_bare)
-        if not matches:
-            raise click.ClickException(f"no matches for {src_bare!r}")
-        dst_must_be_dir = len(matches) > 1 or any(src_mount.stat(m).is_dir for m in matches)
-        _check_dst_is_dir(dst_mount, dst_bare, dst_slash, required=dst_must_be_dir)
-        if dst_must_be_dir or dst_slash:
-            items.append({"kind": "mkdir", "dst": dst_bare})
-        for match in matches:
-            entry = src_mount.stat(match)
-            # DFS "$" globbed as a parent? Flatten onto dst_bare.
-            transparent = src_is_dfs and entry.is_dir and entry.name == "$"
-            sub_dst = dst_bare if transparent else _join(dst_bare, entry.name)
-            if entry.is_dir:
-                if not recursive:
-                    click.echo(
-                        f"skipping directory {match} (use -r to copy recursively)",
-                        err=True,
-                    )
-                    continue
-                _walk_tree(src_mount, match, sub_dst, items, src_is_dfs=src_is_dfs)
-            else:
-                items.append(_file_item(src_mount, match, sub_dst))
-        if dst_is_dfs:
-            _validate_dfs_items(items, src_is_dfs=src_is_dfs)
-        return items
-
-    # Non-glob: single source.
-    if not src_mount.exists(src_bare):
-        raise click.ClickException(f"path not found: {src_bare}")
-    source = src_mount.stat(src_bare)
-
-    # Figure out whether the destination should be treated as a target
-    # directory (copy source "into" it) or as the full target path.
-    dst_is_dir_like = dst_slash or _path_is_existing_dir(dst_mount, dst_bare)
-
-    if source.is_dir:
-        if not recursive:
-            raise click.ClickException(f"'{src_bare}' is a directory (use -r to copy recursively)")
-        # A source that IS the root (ADFS/AFS ``$``, or the DFS virtual
-        # root whose children are directory letters) is transparent —
-        # there's no sensible subdirectory to wrap it in; its contents
-        # land at dst_bare directly. The DFS ``$`` directory behaves the
-        # same (it maps one-for-one onto ADFS ``$``, issue #6).
-        transparent = source.name in ("", "$")
-        if transparent:
-            rel = dst_bare
-            items.append({"kind": "mkdir", "dst": dst_bare})
-        elif dst_is_dir_like:
-            rel = _join(dst_bare, source.name)
-            items.append({"kind": "mkdir", "dst": dst_bare})
-            items.append({"kind": "mkdir", "dst": rel})
-        else:
-            rel = dst_bare
-            items.append({"kind": "mkdir", "dst": rel})
-        _walk_tree(src_mount, src_bare, rel, items, src_is_dfs=src_is_dfs)
-        if dst_is_dfs:
-            _validate_dfs_items(items, src_is_dfs=src_is_dfs)
-        return items
-
-    # Source is a file.
-    if dst_is_dir_like:
-        items.append({"kind": "mkdir", "dst": dst_bare})
-        rel = _join(dst_bare, source.name)
-    else:
-        rel = dst_bare
-    items.append(_file_item(src_mount, src_bare, rel))
-    if dst_is_dfs:
-        _validate_dfs_items(items, src_is_dfs=src_is_dfs)
-    return items
-
-
-def _in_global_storage_order(src_mount, items: list) -> list:
-    """Order a copy plan's file items by the source's whole-disc storage order.
-
-    Storage order spans the *whole medium*, not one directory: a flat DFS
-    catalogue lists files highest-sector-first, and its files interleave
-    across directory letters by sector. So the file items are sorted by
-    the source's opaque storage key globally — not per directory, which
-    would group (and, since a directory letter has no sector of its own,
-    reverse) them. Directory-creation items keep their order and run
-    first, so every parent exists before a file lands. A source that does
-    not advertise ``StorageOrdered`` keeps the plan's natural order (which
-    on a sequential medium already is its storage order).
-    """
-    from oaknut.filesystem import StorageOrdered
-
-    if not isinstance(src_mount, StorageOrdered):
-        return items
-    mkdirs = [item for item in items if item["kind"] == "mkdir"]
-    files = sorted(
-        (item for item in items if item["kind"] == "file"),
-        key=lambda item: item["_storage_key"],
-    )
-    return [*mkdirs, *files]
-
-
-def _expand_glob(src_mount, src_bare: str) -> list[str]:
-    """Paths of children of the literal parent matching the leaf pattern.
-
-    Only the leaf component of ``src_bare`` may contain wildcards; the
-    parent directory path is navigated literally.
-    """
-    matcher = _matcher(src_mount)
-    parent, leaf_pattern = _split_parent_leaf(src_bare)
-    if matcher.is_pattern(parent):
-        raise click.ClickException(
-            f"wildcards in directory components are not supported: {src_bare!r}"
+        for skipped in plan.skipped:
+            click.echo(f"skipping directory {skipped} (use -r to copy recursively)", err=True)
+        apply_copy(
+            plan,
+            dst_mount,
+            overwrite=force,
+            access_override=access_override,
+            datestamp=datestamp,
+            warn=_print_access_warning,
         )
-    parent = parent or src_mount.path_root()
-    if not src_mount.exists(parent) or not src_mount.stat(parent).is_dir:
-        raise click.ClickException(f"parent directory of glob does not exist: {parent or '$'!r}")
-    return [e.path for e in src_mount.iter_entries(parent) if matcher.matches(leaf_pattern, e.name)]
-
-
-def _map_dst_path_for_dfs(path: str) -> str:
-    """Map an ADFS-style absolute path to a DFS path.
-
-    ``$.F`` stays as ``$.F``.  ``$.D.F`` maps to ``D.F`` — the single
-    ADFS subdirectory level flattens onto DFS's single-letter directory
-    prefix.  Anything deeper, or with a multi-character subdirectory
-    name, can't be represented on DFS and raises.
-    """
-    if path == "$":
-        return "$"
-    if path.startswith("$."):
-        rest = path[2:]
-    else:
-        rest = path
-    dot_count = rest.count(".")
-    if dot_count == 0:
-        # "$.F" → rest="F", the file in $ directory; DFS is "$.F".
-        return f"$.{rest}"
-    if dot_count == 1:
-        dir_part, file_part = rest.split(".")
-        if len(dir_part) != 1:
-            raise click.ClickException(
-                f"cannot map {path!r} to DFS: directory name "
-                f"{dir_part!r} is longer than one character"
-            )
-        return f"{dir_part}.{file_part}"
-    raise click.ClickException(
-        f"cannot map {path!r} to DFS: path is nested deeper than "
-        "DFS's single directory-letter model allows"
-    )
-
-
-def _remap_items_for_dfs(items: list[dict]) -> list[dict]:
-    """Rewrite a copy plan for a DFS destination.
-
-    Drops ``mkdir`` items (DFS has no filesystem-level directory
-    objects to create) and rewrites each file's dst path to DFS
-    form via :func:`_map_dst_path_for_dfs`, which raises on any
-    path that can't be represented on DFS.
-    """
-    out: list[dict] = []
-    for item in items:
-        if item["kind"] == "mkdir":
-            # Validate but don't materialise — a mkdir at an
-            # unrepresentable path still indicates the source tree
-            # is too deep for DFS, so let the mapper raise on it.
-            _map_dst_path_for_dfs(item["dst"])
-            continue
-        new = dict(item)
-        new["dst"] = _map_dst_path_for_dfs(item["dst"])
-        out.append(new)
-    return out
-
-
-def _validate_dfs_items(items: list[dict], *, src_is_dfs: bool) -> None:
-    """Mutate ``items`` in place, remapping/dropping for DFS.
-
-    A file copied from DFS that keeps its source's directory is marked
-    ``verbatim_name``: its name exists on a DFS disc already, so it keeps
-    a directory DFS commands cannot create (the ``&`` some discs used as
-    copy protection). A name given a new directory keeps the command rules.
-    """
-    items[:] = _remap_items_for_dfs(items)
-    if not src_is_dfs:
-        return
-    for item in items:
-        if item["kind"] == "file":
-            item["verbatim_name"] = _dfs_directory(item["dst"]) == _dfs_directory(item["src"])
-
-
-def _dfs_directory(path: str) -> str:
-    """The directory of a DFS path, ``$`` for a bare name."""
-    return path.split(".", 1)[0] if "." in path else "$"
-
-
-def _walk_tree(
-    src_mount, dir_path: str, dst_prefix: str, items: list[dict], *, src_is_dfs: bool
-) -> None:
-    """Depth-first walk of *dir_path*: a mkdir item per directory, a file
-    item per file.
-
-    When the source is DFS, a child directory named ``$`` is transparent
-    — its contents land at ``dst_prefix`` rather than under a ``$``
-    subdirectory — so the DFS default directory collapses onto the
-    destination root in a DFS → ADFS/AFS copy. DFS's other letters become
-    subdirectories as usual.
-    """
-    for child in src_mount.iter_entries(dir_path):
-        if src_is_dfs and child.is_dir and child.name == "$":
-            _walk_tree(src_mount, child.path, dst_prefix, items, src_is_dfs=src_is_dfs)
-            continue
-        rel = _join(dst_prefix, child.name)
-        if child.is_dir:
-            items.append({"kind": "mkdir", "dst": rel})
-            _walk_tree(src_mount, child.path, rel, items, src_is_dfs=src_is_dfs)
-        else:
-            items.append(_file_item(src_mount, child.path, rel))
-
-
-def _file_item(src_mount, src_path: str, rel_dst: str) -> dict:
-    """Build a ``file`` copy item, reading data and metadata from the mount."""
-    from oaknut.filesystem import (
-        AcornMetadata,
-        Datestamped,
-        Filetyped,
-        StorageOrdered,
-    )
-
-    # Access stays None when the source records none (a ZIP member without
-    # Acorn attributes), so the destination's default for a new file applies.
-    load = exec_addr = 0
-    access = None
-    if isinstance(src_mount, AcornMetadata):
-        meta = src_mount.acorn_meta(src_path)
-        load = meta.load_address or 0
-        exec_addr = meta.exec_address or 0
-        access = int(meta.access) if meta.access is not None else None
-    # Read the *logical* filetype/datestamp through the capabilities so a
-    # cross-filesystem copy can re-encode them the destination's own way,
-    # instead of copying raw load/exec (which mean different things on ADFS
-    # and AFS). A typed file's load/exec hold the encoding, not a real
-    # address, so do not carry them to a filesystem that stores addresses.
-    filetype = src_mount.filetype(src_path) if isinstance(src_mount, Filetyped) else None
-    datestamp = src_mount.datestamp(src_path) if isinstance(src_mount, Datestamped) else None
-    if filetype is not None:
-        load = exec_addr = 0
-    item = {
-        "kind": "file",
-        "src": src_path,
-        "dst": rel_dst,
-        "data": src_mount.read_bytes(src_path),
-        "load": load,
-        "exec": exec_addr,
-        "access": access,
-        "filetype": filetype,
-        "datestamp": datestamp,
-    }
-    # The source's whole-disc position, so the write phase can lay files
-    # down in storage order across directories (see _in_global_storage_order).
-    if isinstance(src_mount, StorageOrdered):
-        item["_storage_key"] = src_mount.storage_key(src_path)
-    return item
-
-
-def _uses_dfs_paths(mount) -> bool:
-    """Whether *mount* uses DFS's ``$.``-rooted, single-letter-directory paths.
-
-    cp flattens ADFS-style paths onto that model for a DFS destination, but
-    must not impose it on a filesystem that is merely *flat*. Path joining is
-    the filesystem's own concern, so ask the mount: a DFS-family root-level
-    name comes back ``$.``-prefixed, whereas a truly flat filesystem (ROMFS)
-    keeps it bare. Hierarchical filesystems (ADFS, AFS) are never DFS.
-    """
-    from oaknut.filesystem import HierarchicalDirectories
-
-    if isinstance(mount, HierarchicalDirectories):
-        return False
-    return mount.join(mount.path_root(), "x").startswith("$")
 
 
 def _join(parent: str, leaf: str) -> str:
     if not parent or parent == "$":
         return f"$.{leaf}" if parent == "$" else leaf
     return f"{parent}.{leaf}"
-
-
-def _path_is_existing_dir(mount, bare: str) -> bool:
-    """Is *bare* an existing directory on the destination mount?"""
-    return mount.exists(bare) and mount.stat(bare).is_dir
-
-
-def _check_dst_is_dir(mount, bare: str, slash: bool, *, required: bool) -> None:
-    """Enforce the "destination must be a directory" rule."""
-    if slash:
-        return
-    if _path_is_existing_dir(mount, bare):
-        return
-    if required:
-        raise click.ClickException(
-            f"destination {bare!r} must be a directory "
-            "(end with '.' or '/', or pre-create it) when the source expands "
-            "to multiple items or contains directories"
-        )
-
-
-def _ensure_dir_chain(dst_mount, bare: str) -> None:
-    """Create *bare* and any missing parents on the destination.
-
-    A flat catalogue (DFS) has no true subdirectories to create — the
-    call is a no-op there; a write later registers the directory letter
-    implicitly.
-    """
-    from oaknut.filesystem import HierarchicalDirectories
-
-    if not isinstance(dst_mount, HierarchicalDirectories):
-        return
-    if not bare or bare == "$":
-        return
-    dst_mount.make_directory(bare, parents=True, exist_ok=True)
-
-
-def _write_copy_item(
-    dst_mount, dst_path: str, item: dict, force: bool, *, access_override=None
-) -> None:
-    """Write a file item to its destination path.
-
-    *access_override* is a compiled ``--access`` spec applied to the
-    access the copy would otherwise give.
-    """
-    from oaknut.file import AcornMeta
-    from oaknut.filesystem import (
-        AcornMetadata,
-        Datestamped,
-        Filetyped,
-        HierarchicalDirectories,
-    )
-
-    # Ensure the parent exists for hierarchical destinations; on a flat
-    # catalogue the letter prefix appears when a file claims it (and the
-    # collect stage has already validated the path against DFS's shape).
-    parent, _leaf = _split_parent_leaf(dst_path)
-    if parent and isinstance(dst_mount, HierarchicalDirectories):
-        _ensure_dir_chain(dst_mount, parent)
-
-    if dst_mount.exists(dst_path):
-        if not force:
-            raise click.ClickException(f"'{dst_path}' already exists (use -f to overwrite)")
-        dst_mount.remove(dst_path, force=True)
-
-    if item.get("verbatim_name"):
-        dst_mount.write_bytes(dst_path, item["data"], verbatim_name=True)
-    else:
-        dst_mount.write_bytes(dst_path, item["data"])
-    if isinstance(dst_mount, AcornMetadata):
-        # Unknown source access keeps the destination's default, which an
-        # --access spec may still edit.
-        access = item["access"]
-        if access is None and access_override is not None:
-            access = dst_mount.acorn_meta(dst_path).access or 0
-        dst_mount.set_acorn_meta(
-            dst_path,
-            AcornMeta(
-                load_address=item["load"],
-                exec_address=item["exec"],
-                access=None
-                if access is None
-                else _destination_access(dst_mount, access, override=access_override),
-            ),
-        )
-    # Re-encode the logical filetype/datestamp in the destination's own form.
-    # Filetype first, so a following datestamp preserves it; on ADFS each of
-    # these overwrites the load/exec fields with the 0xFFF encoding (where the
-    # datestamp therefore wins over a real address it cannot also hold).
-    filetype = item.get("filetype")
-    if filetype is not None and isinstance(dst_mount, Filetyped):
-        dst_mount.set_filetype(dst_path, filetype)
-    datestamp = item.get("datestamp")
-    if datestamp is not None and isinstance(dst_mount, Datestamped):
-        dst_mount.set_datestamp(dst_path, datestamp)
 
 
 _alias("*COPY", "cp")
@@ -3013,6 +2604,7 @@ def gather(
     into: str | None = None,
     name_from: str = "stem",
     force: bool = False,
+    datestamp=None,
     source_force_filesystem: str | None = None,
     source_force_geometry: str | None = None,
     dest_force_filesystem: str | None = None,
@@ -3027,6 +2619,10 @@ def gather(
     and placed under *into* (default: the destination root). The
     destination is opened once for the whole run.
 
+    Every copied object keeps its source's datestamp; a *datestamp*
+    (a naive :class:`~datetime.datetime`) restamps everything written
+    instead, the per-source directories included.
+
     *source_force_filesystem* / *source_force_geometry* open every source
     as a given filesystem, and *dest_force_filesystem* /
     *dest_force_geometry* the destination, instead of identifying them by
@@ -3036,7 +2632,13 @@ def gather(
     source landed. Raises :class:`click.ClickException` if the destination
     is flat.
     """
-    from oaknut.filesystem import HierarchicalDirectories, Titled, create_filesystem
+    from oaknut.filesystem import (
+        HierarchicalDirectories,
+        Titled,
+        apply_copy,
+        create_filesystem,
+        plan_copy,
+    )
 
     results: list[tuple[str, str]] = []
     with resolve_mount(
@@ -3055,7 +2657,8 @@ def gather(
             )
         grammar = create_filesystem(dst_resolved.filesystem).name_grammar
         base = into or dst_resolved.path or dst_mount.path_root()
-        _ensure_dir_chain(dst_mount, base)
+        if base != dst_mount.path_root() and not dst_mount.exists(base):
+            dst_mount.make_directory(base, parents=True, exist_ok=True, datestamp=datestamp)
         used: set[str] = set()
         for source in sources:
             with resolve_mount(
@@ -3069,21 +2672,16 @@ def gather(
                 name = _gather_dir_name(src_resolved.image, title, name_from, grammar, used)
                 dst_dir = _join(base, name)
                 src_root = src_resolved.path or src_mount.path_root()
-                items = _collect_copy_items(
-                    src_mount,
-                    src_root,
-                    dst_mount=dst_mount,
-                    dst_bare=dst_dir,
-                    dst_slash=False,
-                    recursive=True,
-                    wildcards=False,
+                plan = plan_copy(
+                    src_mount, src_root, dst_mount, dst_dir, recursive=True, wildcards=False
                 )
-                items = _in_global_storage_order(src_mount, items)
-                for item in items:
-                    if item["kind"] == "mkdir":
-                        _ensure_dir_chain(dst_mount, item["dst"])
-                    elif item["kind"] == "file":
-                        _write_copy_item(dst_mount, item["dst"], item, force)
+                apply_copy(
+                    plan,
+                    dst_mount,
+                    overwrite=force,
+                    datestamp=datestamp,
+                    warn=_print_access_warning,
+                )
             results.append((str(source), dst_dir))
     return results
 
@@ -3112,6 +2710,12 @@ def gather(
     is_flag=True,
     help="Overwrite files that already exist in the destination.",
 )
+@click.option(
+    "--datestamp",
+    default=None,
+    help="Restamp everything gathered: 'now' or an ISO 8601 local time "
+    "(by default each copy keeps its source's datestamp).",
+)
 @report_output(reports={"gathered": "Each source and the directory it was copied into."})
 @source_dest_force_options
 def gather_cmd(
@@ -3120,6 +2724,7 @@ def gather_cmd(
     into,
     name_from,
     force,
+    datestamp,
     source_force_filesystem,
     source_force_geometry,
     dest_force_filesystem,
@@ -3142,7 +2747,8 @@ def gather_cmd(
         disc gather archive.dat discs/*.ssd
 
     Sources may mix DFS and ADFS images; metadata is mapped across formats
-    exactly as ``disc cp`` does.
+    exactly as ``disc cp`` does, datestamps included. ``--datestamp``
+    restamps everything gathered instead.
     """
     from asyoulikeit.tabular_data import Report, Reports, TableContent
 
@@ -3152,6 +2758,7 @@ def gather_cmd(
         into=into,
         name_from=name_from,
         force=force,
+        datestamp=_parse_datestamp(datestamp) if datestamp is not None else None,
         source_force_filesystem=source_force_filesystem,
         source_force_geometry=source_force_geometry,
         dest_force_filesystem=dest_force_filesystem,
@@ -4155,9 +3762,14 @@ def export_cmd(
     Under ``filename-riscos``, ``--metadata-lens`` decides whether load
     addresses carrying the RISC OS filetype marker are written as
     ``,xxx`` filetypes (the ``type-date`` reading) or as ``,load-exec``.
+
+    Each host file and directory takes the datestamp of the object it was
+    exported from as its modification time, the datestamp read as UTC.
     """
     from oaknut.file import MetaFormat
-    from oaknut.filesystem import Lens
+    from oaknut.filesystem import Lens, export_host_tree
+
+    from .console import print_warning
 
     resolved_meta_format: MetaFormat | None
     if meta_format == "none":
@@ -4172,78 +3784,20 @@ def export_cmd(
     )
     mount = resolved.mount
     typed_metadata = _resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE
-    unexported = _export_recursive(
-        mount, mount.path_root(), host_dir, resolved_meta_format, owner, verbose, typed_metadata
+    unexported = export_host_tree(
+        mount,
+        mount.path_root(),
+        host_dir,
+        meta_format=resolved_meta_format,
+        owner=owner,
+        typed_metadata=typed_metadata,
+        warn=lambda message: print_warning(f"warning: {message}"),
+        on_exported=(lambda name: click.echo(name, err=True)) if verbose else None,
     )
     if unexported:
         plural = "" if unexported == 1 else "s"
         click.echo(f"{unexported} object{plural} could not be exported", err=True)
         raise SystemExit(int(ExitCode.DATA_ERR))
-
-
-def _export_recursive(
-    mount,
-    path: str,
-    host_dir: Path,
-    meta_format,
-    owner: int,
-    verbose: bool,
-    typed_metadata: bool,
-) -> int:
-    """Recursively export files under *path* in *mount* to the host directory.
-
-    The host directory is made only once *path* has been listed, so a
-    directory that cannot be read leaves nothing behind. Returns the number
-    of objects that could not be read, each warned about and skipped.
-    """
-    from oaknut.file import AcornMeta, FSError, export_with_metadata
-    from oaknut.filesystem import AcornMetadata
-
-    from .console import print_warning
-
-    try:
-        children = list(mount.iter_entries(path))
-    except FSError as exc:
-        print_warning(f"warning: {path}: {exc}")
-        return 1
-    host_dir.mkdir(exist_ok=True)
-
-    unexported = 0
-    for child in children:
-        if child.is_dir:
-            unexported += _export_recursive(
-                mount,
-                child.path,
-                host_dir / child.name,
-                meta_format,
-                owner,
-                verbose,
-                typed_metadata,
-            )
-        else:
-            try:
-                data = mount.read_bytes(child.path)
-            except FSError as exc:
-                print_warning(f"warning: {child.path}: {exc}")
-                unexported += 1
-                continue
-            if isinstance(mount, AcornMetadata):
-                meta = mount.acorn_meta(child.path)
-            else:
-                meta = AcornMeta(load_address=None, exec_address=None, access=0)
-            export_with_metadata(
-                data,
-                host_dir / child.name,
-                meta,
-                meta_format=meta_format,
-                owner=owner,
-                filename=child.name,
-                name_encoding=_name_encoding(mount),
-                typed_metadata=typed_metadata,
-            )
-            if verbose:
-                click.echo(child.name, err=True)
-    return unexported
 
 
 @cli.command(name="import")
@@ -4270,11 +3824,17 @@ def import_cmd(
 ) -> None:
     """Bulk-import a host directory into the image.
 
+    Each file and directory keeps its datestamp: one its metadata encodes,
+    else its host modification time (read as UTC) where the image can hold
+    it without losing anything — not on 8-bit ADFS, and on ADFS not for a
+    file whose metadata gives real load/exec addresses.
+
     ``--filetype`` / ``--datestamp`` apply the same type or date to every
-    imported file, overriding what a sidecar or filename suffix would set.
+    imported file, overriding what a sidecar or filename suffix would set;
+    ``--datestamp`` restamps every imported directory too.
     """
     from oaknut.file import DEFAULT_IMPORT_META_FORMATS, MetaFormat
-    from oaknut.filesystem import Datestamped, Filetyped
+    from oaknut.filesystem import Datestamped, Filetyped, import_host_tree
 
     if meta_format is not None and meta_format != "none":
         meta_formats = (MetaFormat(meta_format),)
@@ -4297,93 +3857,16 @@ def import_cmd(
                 f"{resolved.filesystem} files carry no datestamp",
                 exit_code=ExitCode.OS_FILE,
             )
-        _import_host_dir(
+        import_host_tree(
             mount,
             mount.path_root(),
             host_dir,
-            meta_formats,
-            verbose,
-            resolved.filesystem,
-            filetype_number,
-            when,
+            meta_formats=meta_formats,
+            filetype=filetype_number,
+            datestamp=when,
+            warn=_print_access_warning,
+            on_imported=(lambda name: click.echo(name, err=True)) if verbose else None,
         )
-
-
-def _import_host_dir(
-    mount,
-    parent_path: str,
-    host_dir: Path,
-    meta_formats,
-    verbose,
-    filesystem_name: str,
-    filetype,
-    when,
-) -> None:
-    """Recursively import a host directory into *mount* under *parent_path*."""
-    from oaknut.file import AcornMeta, import_with_metadata
-    from oaknut.filesystem import AcornMetadata, HierarchicalDirectories
-
-    flat = not isinstance(mount, HierarchicalDirectories)
-    for entry in sorted(host_dir.iterdir()):
-        if entry.name.startswith("."):
-            continue  # Skip hidden files and INF sidecars.
-        if entry.suffix.lower() == ".inf":
-            continue  # Skip INF sidecar files.
-        if entry.is_file():
-            _clean, _label, meta = import_with_metadata(
-                entry, meta_formats=meta_formats, name_encoding=_name_encoding(mount)
-            )
-            # Prefer the Acorn name the metadata source carries (an INF
-            # filename field, or a filename-encoded name) — it recovers a
-            # name the host filename may have transliterated — falling back
-            # to the host filename with any encoded suffix stripped.
-            host_leaf = entry.name.split(",", 1)[0]
-            sidecar_leaf = meta.name.rsplit(".", 1)[-1] if meta.name else None
-            leaf = sidecar_leaf or host_leaf
-            target = mount.join(parent_path, leaf)
-            mount.write_bytes(target, entry.read_bytes())
-            if isinstance(mount, AcornMetadata):
-                mount.set_acorn_meta(
-                    target,
-                    AcornMeta(
-                        load_address=meta.load_address or 0,
-                        exec_address=meta.exec_address or 0,
-                        # No metadata source leaves the default for a new file.
-                        access=None
-                        if meta.access is None
-                        else _destination_access(mount, meta.access),
-                    ),
-                )
-            _apply_typestamp(mount, filesystem_name, target, filetype, when)
-            if verbose:
-                click.echo(leaf, err=True)
-        elif entry.is_dir():
-            if flat:
-                # A flat catalogue (DFS) imports files from subdirectories
-                # directly into the same directory.
-                _import_host_dir(
-                    mount,
-                    parent_path,
-                    entry,
-                    meta_formats,
-                    verbose,
-                    filesystem_name,
-                    filetype,
-                    when,
-                )
-            else:
-                sub = mount.join(parent_path, entry.name)
-                mount.make_directory(sub, exist_ok=True)
-                _import_host_dir(
-                    mount,
-                    sub,
-                    entry,
-                    meta_formats,
-                    verbose,
-                    filesystem_name,
-                    filetype,
-                    when,
-                )
 
 
 # ---------------------------------------------------------------------------

@@ -240,10 +240,75 @@ Image decoders
    :members:
 
 
+Copying between mounts
+----------------------
+
+A copy runs in two phases: :func:`~oaknut.filesystem.plan_copy` reads
+everything it needs from the source into a
+:class:`~oaknut.filesystem.CopyPlan`, and
+:func:`~oaknut.filesystem.apply_copy` writes that plan to the destination.
+The source is fully read before anything is written, so a copy within one
+image is safe. Metadata crosses through the capabilities, so each
+destination re-encodes a filetype or datestamp in its own form.
+
+Each copied file and directory keeps the datestamp of the object it was
+copied from, as RISC OS ``*Copy`` does by default; an object with none to
+carry is datestamped as new. Passing ``datestamp=`` to
+:func:`~oaknut.filesystem.apply_copy` restamps everything written instead,
+like ``*Copy``'s ``S`` option.
+
+.. autofunction:: oaknut.filesystem.plan_copy
+
+.. autofunction:: oaknut.filesystem.apply_copy
+
+.. autoclass:: oaknut.filesystem.CopyPlan
+   :members:
+
+.. autoclass:: oaknut.filesystem.DirectoryCopy
+   :members:
+
+.. autoclass:: oaknut.filesystem.FileCopy
+   :members:
+
+.. autofunction:: oaknut.filesystem.destination_access
+
+.. autofunction:: oaknut.filesystem.wildcard_matcher
+
+
+Copying to and from the host
+----------------------------
+
+Trees and single files cross between a mount and the host filesystem
+with their Acorn metadata in a host side-channel (see
+:class:`~oaknut.file.MetaFormat`) and their datestamp as the host
+object's modification time, the naive datestamp read as UTC.
+
+Export sets each host file's and directory's modification time from its
+source's datestamp. Import keeps a datestamp the metadata already
+encodes, otherwise takes the host modification time where the mount can
+hold it without loss: not on 8-bit ADFS, whose load/exec hold addresses,
+and on ADFS not for a file whose metadata gives real load/exec addresses.
+``datestamp=`` restamps everything an import writes.
+
+.. autofunction:: oaknut.filesystem.export_host_tree
+
+.. autofunction:: oaknut.filesystem.export_host_file
+
+.. autofunction:: oaknut.filesystem.import_host_tree
+
+.. autofunction:: oaknut.filesystem.import_host_file
+
+.. autofunction:: oaknut.filesystem.export_datestamp
+
+.. autofunction:: oaknut.filesystem.import_datestamp
+
+
 Exceptions
 ----------
 
 .. autoexception:: oaknut.filesystem.FilesystemError
+
+.. autoexception:: oaknut.filesystem.CopyError
 
 .. autoexception:: oaknut.filesystem.GeometryError
 

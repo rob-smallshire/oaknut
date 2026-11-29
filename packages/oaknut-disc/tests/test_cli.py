@@ -3806,6 +3806,34 @@ class TestAfsMerge:
                 "target's original entry should survive a merge"
             )
 
+    def test_afs_merge_datestamp_restamps(
+        self,
+        runner: CliRunner,
+        afs_image_filepath: Path,
+        tmp_path: Path,
+    ) -> None:
+        import datetime
+
+        from oaknut.adfs import ADFS
+
+        source_filepath = self._make_source_afs(tmp_path)
+        result = runner.invoke(
+            cli,
+            [
+                "afs",
+                "merge",
+                str(afs_image_filepath),
+                "--source",
+                str(source_filepath),
+                "--datestamp",
+                "2001-02-03",
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        with ADFS.from_file(afs_image_filepath) as adfs:
+            entry = adfs.afs_partition.root / "FromSource"
+            assert entry.stat().date.date == datetime.date(2001, 2, 3)
+
     def test_afs_merge_conflict_error_default_aborts(
         self,
         runner: CliRunner,

@@ -389,3 +389,210 @@ class TestRawAddressesDeprecated:
         ).output
         assert "Load" in out and "Exec" in out
         assert "Filetype" not in out and "Datestamp" not in out
+
+
+class TestCopyDatestamps:
+    """Copies keep each object's datestamp, directories included, unless
+    ``--datestamp`` restamps everything written (RISC OS ``*Copy``'s S)."""
+
+    def _image(self, runner, tmp_path, name):
+        image_filepath = tmp_path / name
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        return image_filepath
+
+    def _source(self, runner, tmp_path):
+        image_filepath = self._image(runner, tmp_path, "source.adf")
+        assert (
+            _run(
+                runner,
+                "mkdir",
+                "--datestamp",
+                "1993-05-25T15:51:13",
+                f"{image_filepath}:$.Games",
+            ).exit_code
+            == 0
+        )
+        host_filepath = tmp_path / "Elite"
+        host_filepath.write_bytes(b"elite")
+        result = _run(
+            runner,
+            "put",
+            "--datestamp",
+            "1994-06-01T09:30:00",
+            f"{image_filepath}:$.Games.Elite",
+            str(host_filepath),
+        )
+        assert result.exit_code == 0, result.output
+        return image_filepath
+
+    def _datestamp(self, runner, compound_path):
+        got = _run(runner, "get-datestamp", "--as", "display", compound_path)
+        assert got.exit_code == 0, got.output
+        return got.output
+
+    def test_cp_preserves_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(runner, "cp", "-r", f"{src}:$.Games", f"{dst}:$.Games")
+        assert result.exit_code == 0, result.output
+        assert "1993-05-25T15:51:13" in self._datestamp(runner, f"{dst}:$.Games")
+        assert "1994-06-01T09:30:00" in self._datestamp(runner, f"{dst}:$.Games.Elite")
+
+    def test_cp_datestamp_restamps(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(
+            runner,
+            "cp",
+            "-r",
+            "--datestamp",
+            "2001-02-03T04:05:06",
+            f"{src}:$.Games",
+            f"{dst}:$.Games",
+        )
+        assert result.exit_code == 0, result.output
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.Games")
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.Games.Elite")
+
+    def test_cp_datestamp_onto_dfs_errors(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = tmp_path / "dest.ssd"
+        assert _run(runner, "create", str(dst)).exit_code == 0
+        result = _run(runner, "cp", "--datestamp", "now", f"{src}:$.Games.Elite", f"{dst}:$.ELITE")
+        assert result.exit_code != 0
+        assert "datestamp" in result.output
+
+    def test_gather_preserves_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(runner, "gather", str(dst), str(src))
+        assert result.exit_code == 0, result.output
+        listing = _run(runner, "ls", "--as", "json", f"{dst}:$").output
+        (landed,) = [r["name"] for r in json.loads(listing)["reports"]["entries"]["rows"]]
+        assert "1993-05-25T15:51:13" in self._datestamp(runner, f"{dst}:$.{landed}.Games")
+
+    def test_gather_datestamp_restamps(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(runner, "gather", "--datestamp", "2001-02-03T04:05:06", str(dst), str(src))
+        assert result.exit_code == 0, result.output
+        listing = _run(runner, "ls", "--as", "json", f"{dst}:$").output
+        (landed,) = [r["name"] for r in json.loads(listing)["reports"]["entries"]["rows"]]
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.{landed}")
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.{landed}.Games.Elite")
+
+
+class TestHostDatestamps:
+    """Datestamps cross the host boundary as mtimes (naive read as UTC)."""
+
+    def _source(self, runner, tmp_path):
+        return TestCopyDatestamps()._source(runner, tmp_path)
+
+    def test_export_sets_host_mtimes(self, runner: CliRunner, tmp_path: Path):
+        from oaknut.file import host_datestamp
+
+        src = self._source(runner, tmp_path)
+        out_dirpath = tmp_path / "out"
+        result = _run(runner, "export", str(src), str(out_dirpath))
+        assert result.exit_code == 0, result.output
+        assert host_datestamp(out_dirpath / "Games").isoformat() == "1993-05-25T15:51:13"
+        assert host_datestamp(out_dirpath / "Games" / "Elite").isoformat() == "1994-06-01T09:30:00"
+
+    def test_get_sets_host_mtime(self, runner: CliRunner, tmp_path: Path):
+        from oaknut.file import host_datestamp
+
+        src = self._source(runner, tmp_path)
+        host_filepath = tmp_path / "Elite.out"
+        result = _run(runner, "get", f"{src}:$.Games.Elite", str(host_filepath))
+        assert result.exit_code == 0, result.output
+        assert host_datestamp(host_filepath).isoformat() == "1994-06-01T09:30:00"
+
+    def _host_tree(self, tmp_path):
+        from datetime import datetime
+
+        from oaknut.file import set_host_datestamp
+
+        host_dirpath = tmp_path / "host"
+        (host_dirpath / "Games").mkdir(parents=True)
+        (host_dirpath / "Games" / "Elite").write_bytes(b"elite")
+        set_host_datestamp(host_dirpath / "Games" / "Elite", datetime(1989, 8, 9, 10, 11, 12))
+        set_host_datestamp(host_dirpath / "Games", datetime(1988, 3, 4, 5, 6, 7))
+        return host_dirpath
+
+    def _blank(self, runner, tmp_path):
+        image_filepath = tmp_path / "dest.adf"
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        return image_filepath
+
+    def test_import_takes_host_mtimes(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._blank(runner, tmp_path)
+        result = _run(runner, "import", str(image_filepath), str(self._host_tree(tmp_path)))
+        assert result.exit_code == 0, result.output
+        dir_when = _run(runner, "get-datestamp", "--as", "display", f"{image_filepath}:$.Games")
+        assert "1988-03-04T05:06:07" in dir_when.output
+        file_when = _run(
+            runner, "get-datestamp", "--as", "display", f"{image_filepath}:$.Games.Elite"
+        )
+        assert "1989-08-09T10:11:12" in file_when.output
+
+    def test_import_datestamp_restamps_directories_too(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._blank(runner, tmp_path)
+        result = _run(
+            runner,
+            "import",
+            "--datestamp",
+            "2001-02-03T04:05:06",
+            str(image_filepath),
+            str(self._host_tree(tmp_path)),
+        )
+        assert result.exit_code == 0, result.output
+        dir_when = _run(runner, "get-datestamp", "--as", "display", f"{image_filepath}:$.Games")
+        assert "2001-02-03T04:05:06" in dir_when.output
+
+    def test_put_takes_host_mtime(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._blank(runner, tmp_path)
+        host_filepath = self._host_tree(tmp_path) / "Games" / "Elite"
+        result = _run(runner, "put", f"{image_filepath}:$.Elite", str(host_filepath))
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-datestamp", "--as", "display", f"{image_filepath}:$.Elite")
+        assert "1989-08-09T10:11:12" in got.output
+
+    def test_put_load_exec_keeps_addresses(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._blank(runner, tmp_path)
+        host_filepath = self._host_tree(tmp_path) / "Games" / "Elite"
+        result = _run(
+            runner,
+            "put",
+            "--load",
+            "0x1900",
+            "--exec",
+            "0x8023",
+            f"{image_filepath}:$.Elite",
+            str(host_filepath),
+        )
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-load", "--as", "tsv", f"{image_filepath}:$.Elite")
+        assert got.output.strip() == str(0x1900)  # machine output is decimal
+        got = _run(runner, "get-datestamp", "--as", "tsv", f"{image_filepath}:$.Elite")
+        assert got.output.strip() == ""  # the host mtime did not displace it
+
+
+class TestNewFilesAreStamped:
+    """A file written with no addresses is stamped as RISC OS stamps a file
+    it saves: Data, dated now. Issue #99."""
+
+    def test_put_from_stdin_onto_riscos_disc(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = tmp_path / "dest.adf"
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        result = runner.invoke(cli, ["put", f"{image_filepath}:$.Piped", "-"], input=b"data")
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-filetype", "--as", "display", f"{image_filepath}:$.Piped")
+        assert "Data" in got.output
+        got = _run(runner, "get-datestamp", "--as", "tsv", f"{image_filepath}:$.Piped")
+        assert got.output.strip()
+
+    def test_put_from_stdin_onto_eight_bit_disc(self, runner: CliRunner, adfs_image_filepath: Path):
+        result = runner.invoke(cli, ["put", f"{adfs_image_filepath}:$.Piped", "-"], input=b"x")
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-load", "--as", "tsv", f"{adfs_image_filepath}:$.Piped")
+        assert got.output.strip() == "0"

@@ -84,12 +84,65 @@ user override this when they *know* a disc holds local time — for example a
 RISC OS 2 / Arthur-era disc known to have been written in `Europe/London` —
 shifting the value accordingly. Absent that flag, naive means UTC.
 
-This is the intended model; it is **not yet implemented**, because no current
-filesystem uses a non-floating frame and there is therefore nothing to convert.
-When host-mtime preservation is built, the planned shape is: the `Datestamped`
-capability gains a `datestamp_reference` (FLOATING vs UTC) so each filesystem
-declares its frame; same-frame copies stay passthrough; cross-frame conversion
-lives in the boundary layer and applies the naive-is-UTC default above.
+This is implemented by `oaknut.file.host_datestamp` / `set_host_datestamp`,
+used by the host-boundary layer in `oaknut.filesystem.host` (and by AFS's own
+`import_host_tree`). The capability did not need a `datestamp_reference`:
+every Acorn filesystem is floating and the host is the only absolute frame,
+so the one conversion lives at the host boundary. `--assume-timezone` remains
+future work.
+
+## Preservation across copies
+
+Copies **preserve** datestamps by default, as RISC OS `*Copy` does, and restamp
+only on request (`*Copy`'s `S` option; oaknut's `datestamp=` / `--datestamp`).
+This holds for directories as for files:
+
+- **Image to image** (`oaknut.filesystem.plan_copy`/`apply_copy`, behind
+  `disc cp` and `disc gather`; AFS `merge()`): each object takes its source's
+  datestamp, re-encoded in the destination's own form. An object with none to
+  carry — a DFS file, an 8-bit ADFS directory — is datestamped as new.
+- **Image to host** (`export_host_tree`/`export_host_file`, behind `disc export`
+  and `disc get`): each host file and directory takes its source's datestamp as
+  mtime; a directory's is set after its contents are written. Under the
+  `addresses` lens a Filetyped mount's load/exec are addresses, so no date is
+  read from them.
+- **Host to image** (`import_host_tree`/`import_host_file`, behind `disc import`
+  and `disc put`): a datestamp the metadata encodes wins — but not the zero date
+  a `,xxx` filename suffix implies, which carries only a filetype. Otherwise the
+  host mtime is taken where it costs nothing: always on AFS (its date sits
+  beside the addresses), on RISC OS ADFS only for an object whose metadata gives
+  no real load/exec addresses (the datestamp would displace them), and never on
+  8-bit ADFS, whose load/exec hold addresses by default.
+
+A new object made outright is datestamped with the time of its creation, as
+RISC OS and the Level 3 File Server do. On RISC OS the stamp comes from
+FileSwitch, not FileCore — FileCore stores whatever load/exec it is handed
+(`MyOsFile` passes the caller's R2/R3 straight to `MakeDirEntry`):
+
+- **Directories** — `OS_File 8` (and so `*CDir`) creates "as data stamped
+  now": FileSwitch `s/OSFile`, `DeleteCreateFileOp`, loads `FileType_Data`
+  into R2 and calls `SReadTime` (`s/FSCommon`), which builds the
+  `&FFFtttdd` load and low-word exec from the real-time clock. `*Copy`
+  creates destination directories the same way (`s/FSUtils`,
+  `CopyDirectory`: "Create directories with type=Data … Stamped now").
+- **Files created by opening** — `OSFind` create-for-update reaching FileCore
+  stamps the new file Data + now (`ReadTimeDate`, FileCore `s/FileCore30`,
+  called from `MyOpenFile` in `s/FileCore70`).
+
+Sources: RISC OS Open's FileSwitch (`4bf6d5e`, 2025-12-12) and FileCore
+(`47b5c8c`, 2026-01-07); the code is unchanged back to the 1996 RISC OS 3.60
+import. The corpus agrees: all 75 directories on the Arthur and RISC OS 3.10
+discs in `tests/data/images/adfs-riscos/` carry `&FFFFFDxx`. Note that RISC OS
+*reports* a directory's type as `&1000` (`&2000` for an application); that is
+derived, not the stored `&FFD`.
+
+oaknut does the same for a directory (`mkdir`) on any filesystem
+that dates directories, and for an ADFS file written with no load/exec addresses on
+the RISC OS formats (`ADFSPath.write_bytes()` stamps Data `&FFD`, or a replaced
+typed file's own type). `make_directory(datestamp=...)` and
+`write_bytes(datestamp=...)` fix it for reproducible output. Copies and imports
+pass addresses a source does not supply as unknown (`None`), so that new-file
+stamp stands rather than being overwritten with zeros.
 
 ## When a load/exec pair *is* a datestamp
 

@@ -26,6 +26,7 @@ from oaknut.file.access_convention import (
 from oaknut.file.address import parse_address
 from oaknut.file.boot_option import BootOption
 from oaknut.file.copy import copy_file
+from oaknut.file.datestamp import host_datestamp, set_host_datestamp
 from oaknut.file.exceptions import (
     FilesystemClosedError,
     FSError,
@@ -107,6 +108,7 @@ __all__ = [
     "decode_text",
     "encode_text",
     "export_with_metadata",
+    "host_datestamp",
     "import_with_metadata",
     "build_filename_suffix",
     "build_loadexec_filename_suffix",
@@ -126,4 +128,5 @@ __all__ = [
     "write_acorn_xattrs",
     "write_econet_xattrs",
     "write_inf_file",
+    "set_host_datestamp",
 ]

@@ -52,6 +52,16 @@ from oaknut.filesystem.coordinator import (
     identify,
     survey,
 )
+from oaknut.filesystem.copy import (
+    CopyError,
+    CopyPlan,
+    DirectoryCopy,
+    FileCopy,
+    apply_copy,
+    destination_access,
+    plan_copy,
+    wildcard_matcher,
+)
 from oaknut.filesystem.decoder import DecodedImage, ImageDecoder
 from oaknut.filesystem.exceptions import (
     BeebScsiConfigError,
@@ -79,6 +89,14 @@ from oaknut.filesystem.geometry import (
     region_reader,
     winchester_geometry,
 )
+from oaknut.filesystem.host import (
+    export_datestamp,
+    export_host_file,
+    export_host_tree,
+    import_datestamp,
+    import_host_file,
+    import_host_tree,
+)
 from oaknut.filesystem.identification import (
     Confidence,
     Identification,
@@ -93,6 +111,22 @@ from oaknut.filesystem.reader import ImageReader, ImageSource, reader_for
 __version__ = "13.6.1"
 
 __all__ = [
+    # copying
+    "CopyError",
+    "CopyPlan",
+    "DirectoryCopy",
+    "FileCopy",
+    "apply_copy",
+    "destination_access",
+    "plan_copy",
+    "wildcard_matcher",
+    # the host boundary
+    "export_datestamp",
+    "export_host_file",
+    "export_host_tree",
+    "import_datestamp",
+    "import_host_file",
+    "import_host_tree",
     # contract
     "Filesystem",
     "FILESYSTEM_KIND",

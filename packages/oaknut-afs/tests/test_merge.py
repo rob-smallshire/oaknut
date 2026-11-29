@@ -121,3 +121,40 @@ class TestConflictPolicies:
         )
         assert (tgt.root / "Land" / "X").read_bytes() == b"src-x"
         assert (tgt.root / "Land" / "Y").read_bytes() == b"src-y"
+
+
+class TestMergeDates:
+    """A merge keeps every entry's date, directories included, unless a
+    restamp date is given. Issue #99."""
+
+    def _sources(self):
+        import datetime
+
+        from oaknut.afs.types import AfsDate
+
+        src_adfs = build_synthetic_adfs_with_afs(disc_name="Src")
+        tgt_adfs = build_synthetic_adfs_with_afs(disc_name="Tgt")
+        src = src_adfs.afs_partition
+        (src.root / "Docs").mkdir(date=AfsDate(datetime.date(1989, 7, 4)))
+        (src.root / "Docs" / "README").write_bytes(
+            b"readme", date=AfsDate(datetime.date(1990, 1, 2))
+        )
+        return src, tgt_adfs.afs_partition
+
+    def test_directory_and_file_dates_are_kept(self) -> None:
+        import datetime
+
+        src, tgt = self._sources()
+        merge(tgt, src, target_path=tgt.root / "Copy")
+        assert (tgt.root / "Copy" / "Docs").stat().date.date == datetime.date(1989, 7, 4)
+        assert (tgt.root / "Copy" / "Docs" / "README").stat().date.date == datetime.date(1990, 1, 2)
+
+    def test_restamp_date_applies_to_every_entry(self) -> None:
+        import datetime
+
+        from oaknut.afs.types import AfsDate
+
+        src, tgt = self._sources()
+        merge(tgt, src, target_path=tgt.root / "Copy", date=AfsDate(datetime.date(2001, 2, 3)))
+        assert (tgt.root / "Copy" / "Docs").stat().date.date == datetime.date(2001, 2, 3)
+        assert (tgt.root / "Copy" / "Docs" / "README").stat().date.date == datetime.date(2001, 2, 3)

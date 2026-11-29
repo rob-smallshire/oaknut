@@ -4,9 +4,7 @@ from oaknut.adfs import ADFS, ADFS_E, ADFS_F_PLUS
 
 # An 800 KB New-map E disc.
 with ADFS.create_file("disc.adf", ADFS_E, title="RISCOS") as adfs:
-    (adfs.root / "$.ReadMe").write_bytes(
-        b"oaknut-adfs demo", load_address=0xFFFFFF00, exec_address=0x00000000
-    )
+    (adfs.root / "$.ReadMe").write_bytes(b"oaknut-adfs demo", filetype=0xFFF)  # Text
     (adfs.root / "$.Apps").mkdir()
 
 # A 1600 KB F+ disc, whose Big directories allow long filenames.

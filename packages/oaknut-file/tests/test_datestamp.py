@@ -100,3 +100,53 @@ class TestRange:
         # The 40-bit centisecond field overflows in the 23rd century.
         with pytest.raises(DatestampRangeError):
             encode_datestamp(datetime(2300, 1, 1, 0, 0, 0))
+
+
+class TestHostDatestamp:
+    """An Acorn datestamp is naive; a host modification time is an absolute
+    instant. The boundary treats the naive value as UTC, shifting nothing."""
+
+    def test_set_then_read_round_trips(self, tmp_path):
+        from oaknut.file import host_datestamp, set_host_datestamp
+
+        host_filepath = tmp_path / "file"
+        host_filepath.write_bytes(b"x")
+        when = datetime(1993, 5, 25, 15, 51, 13, 90_000)
+        set_host_datestamp(host_filepath, when)
+        assert host_datestamp(host_filepath) == when
+
+    def test_naive_value_is_utc(self, tmp_path):
+        from datetime import timezone
+
+        from oaknut.file import set_host_datestamp
+
+        host_filepath = tmp_path / "file"
+        host_filepath.write_bytes(b"x")
+        set_host_datestamp(host_filepath, datetime(2001, 2, 3, 4, 5, 6))
+        expected = datetime(2001, 2, 3, 4, 5, 6, tzinfo=timezone.utc).timestamp()
+        assert host_filepath.stat().st_mtime == expected
+
+    def test_read_is_naive(self, tmp_path):
+        from oaknut.file import host_datestamp
+
+        host_filepath = tmp_path / "file"
+        host_filepath.write_bytes(b"x")
+        assert host_datestamp(host_filepath).tzinfo is None
+
+    def test_directory_round_trips(self, tmp_path):
+        from oaknut.file import host_datestamp, set_host_datestamp
+
+        when = datetime(1988, 1, 2, 3, 4, 5)
+        set_host_datestamp(tmp_path, when)
+        assert host_datestamp(tmp_path) == when
+
+    def test_access_time_is_kept(self, tmp_path):
+        import os
+
+        from oaknut.file import set_host_datestamp
+
+        host_filepath = tmp_path / "file"
+        host_filepath.write_bytes(b"x")
+        os.utime(host_filepath, ns=(1_000_000_000, 2_000_000_000))
+        set_host_datestamp(host_filepath, datetime(2001, 2, 3))
+        assert host_filepath.stat().st_atime_ns == 1_000_000_000

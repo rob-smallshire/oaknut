@@ -144,3 +144,45 @@ class TestImportHostTree:
         afs = adfs.afs_partition
         with pytest.raises(Exception, match="not a directory"):
             import_host_tree(afs, source=file)
+
+
+class TestImportHostTreeDates:
+    """Imported entries keep their host mtimes as AFS dates, unless a
+    restamp date is given. Issue #99."""
+
+    def _host_tree(self, tmp_path: Path) -> Path:
+        import datetime
+
+        from oaknut.file import set_host_datestamp
+
+        sub = tmp_path / "Sub"
+        sub.mkdir()
+        (sub / "Inner").write_bytes(b"inner")
+        set_host_datestamp(sub / "Inner", datetime.datetime(1990, 1, 2, 12, 0))
+        set_host_datestamp(sub, datetime.datetime(1989, 7, 4, 12, 0))
+        return tmp_path
+
+    def test_host_mtimes_become_dates(self, tmp_path: Path) -> None:
+        import datetime
+
+        source = self._host_tree(tmp_path)
+        afs = build_synthetic_adfs_with_afs().afs_partition
+        import_host_tree(afs, source=source, target_path=afs.root / "Imp")
+        assert (afs.root / "Imp" / "Sub").stat().date.date == datetime.date(1989, 7, 4)
+        assert (afs.root / "Imp" / "Sub" / "Inner").stat().date.date == datetime.date(1990, 1, 2)
+
+    def test_restamp_date_applies_to_every_entry(self, tmp_path: Path) -> None:
+        import datetime
+
+        from oaknut.afs.types import AfsDate
+
+        source = self._host_tree(tmp_path)
+        afs = build_synthetic_adfs_with_afs().afs_partition
+        import_host_tree(
+            afs,
+            source=source,
+            target_path=afs.root / "Imp",
+            date=AfsDate(datetime.date(2001, 2, 3)),
+        )
+        assert (afs.root / "Imp" / "Sub").stat().date.date == datetime.date(2001, 2, 3)
+        assert (afs.root / "Imp" / "Sub" / "Inner").stat().date.date == datetime.date(2001, 2, 3)

@@ -357,6 +357,37 @@ the Filer applying a local-time conversion oaknut deliberately does
 not — not a disagreement about the bytes.
 
 
+Datestamps are preserved
+------------------------
+
+Copying keeps datestamps, as RISC OS ``*Copy`` does. Every file and
+directory that ``disc cp`` or ``disc gather`` copies keeps the datestamp
+of the object it came from, re-encoded in the destination's own form; an
+object with no datestamp to carry is datestamped as new. ``--datestamp``
+(``now`` or an ISO 8601 time) restamps everything a command writes
+instead, like ``*Copy``'s ``S`` option — on ``cp``, ``gather``,
+``put``, ``import``, ``mkdir`` and ``afs merge``.
+
+Across the host boundary a datestamp travels as the host object's
+modification time, the stored value read as UTC with no shift:
+
+- ``disc export`` and ``disc get`` set each host file's (and directory's)
+  modification time from its datestamp;
+- ``disc import`` and ``disc put`` keep a datestamp the metadata already
+  encodes, and otherwise take the host modification time — except on
+  8-bit ADFS, whose load/exec hold addresses, and on ADFS for a file
+  whose sidecar or ``--load``/``--exec`` gives real addresses, which a
+  datestamp would displace. AFS keeps its date beside the addresses, so
+  it always takes one.
+
+A file written onto a RISC OS disc with no addresses is stamped as RISC
+OS stamps a file it saves: a Data (``&FFD``) file — or, when it replaces
+a typed file, that file's type — dated now. So a host file imported with
+no metadata becomes a Data file dated by its host modification time, and
+data piped into ``disc put`` a Data file dated now. The 8-bit ADFS
+formats keep zero addresses.
+
+
 DFS host (I/O processor) addresses
 ----------------------------------
 

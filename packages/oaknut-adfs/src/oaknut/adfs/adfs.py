@@ -73,7 +73,7 @@ from oaknut.adfs.new_map import (
 from oaknut.discimage.surface import DiscImage, SurfaceSpec
 from oaknut.discimage.unified_disc import UnifiedDisc
 from oaknut.file import AccessContext, AcornMeta, AcornPath, MetaFormat, resolving_io
-from oaknut.file.datestamp import encode_datestamp
+from oaknut.file.datestamp import encode_datestamp, is_datestamped
 from oaknut.file.host_bridge import (
     DEFAULT_EXPORT_META_FORMAT,
     DEFAULT_IMPORT_META_FORMATS,
@@ -120,8 +120,21 @@ _D_MAP_ROOT_SECTOR = 4
 _D_SECTOR_SIZE = 1024  # D format's physical sector size (S/M/L use 256)
 _OLD_DIR_SECTORS = 5  # Old directory occupies 5 sectors
 _OLD_FSM_SECTORS = 2  # Old free space map occupies sectors 0-1
-# RISC OS stamps a new directory with the Data type alongside its datestamp.
-_DIRECTORY_FILETYPE = 0xFFD
+# RISC OS stamps a new directory with the Data type and the time of creation,
+# and a file created with no type named likewise. FileCore stores whatever
+# load/exec it is handed; FileSwitch supplies the stamp: OS_File 8 ("If
+# creating dir, then create as data stamped now", s/OSFile) and *Copy's
+# directory creation (s/FSUtils) both pass FileType_Data through SReadTime
+# (s/FSCommon), and FileCore's own OPENOUT create stamps a new file the same
+# way (ReadTimeDate, FileCore s/FileCore30). ROOL sources: FileSwitch 4bf6d5e,
+# FileCore 47b5c8c; also observed on Arthur and RISC OS 3.10 discs.
+_DATA_FILETYPE = 0xFFD
+
+
+def _stamped_load_exec(filetype: int, when: datetime) -> tuple[int, int]:
+    """The load/exec pair RISC OS writes for *filetype* stamped at *when*."""
+    date_high, exec_word = encode_datestamp(when)
+    return 0xFFF00000 | ((filetype & 0xFFF) << 8) | date_high, exec_word
 
 
 # --- ADFS format constants ---
@@ -873,10 +886,12 @@ class ADFSPath(AcornPath):
         self,
         data: bytes,
         *,
-        load_address: int = 0,
-        exec_address: int = 0,
+        load_address: int | None = None,
+        exec_address: int | None = None,
         access: "Access | None" = None,
         date: object = None,
+        filetype: int | None = None,
+        datestamp: datetime | None = None,
     ) -> None:
         """Write file contents, creating or overwriting the file.
 
@@ -885,18 +900,33 @@ class ADFSPath(AcornPath):
         owner execute). ``None`` gives a new file the default ``WR/R`` and
         leaves a replaced file's access as it was.
 
+        Given no load or execution address, the file is stamped as RISC OS
+        stamps a file it saves — on the Arthur/RISC OS formats (see
+        :attr:`ADFS.uses_typed_metadata`), with a filetype and the time of
+        writing. The filetype is *filetype*, else a replaced file's own,
+        else Data (``&FFD``); the time is *datestamp*, else now. The 8-bit
+        S/M/L formats leave load/exec zero unless *filetype* or *datestamp*
+        is given. Explicit addresses are stored as given; they share the
+        load/exec fields with a filetype and datestamp, so the two cannot
+        be combined.
+
         ``date`` is accepted for cross-filesystem signature uniformity
         but silently ignored at this layer.
 
         Args:
             data: File contents.
-            load_address: Load address (default 0).
-            exec_address: Execution address (default 0).
+            load_address: Load address; stamps the file when omitted.
+            exec_address: Execution address; stamps the file when omitted.
+            filetype: RISC OS filetype for the stamp.
+            datestamp: Naive datetime for the stamp; pass one for
+                deterministic output.
 
         Raises:
             ADFSPathError: If this path is the root directory.
             ADFSDiscFullError: If the disc has insufficient free space.
             ADFSDirectoryFullError: If the parent directory is full.
+            ValueError: If an address is combined with *filetype* or
+                *datestamp*.
         """
         del date  # accepted for signature uniformity only
 
@@ -908,6 +938,25 @@ class ADFSPath(AcornPath):
             raise ADFSPathError(f"Invalid path: {self._path!r}")
         _validate_adfs_leaf(parts[-1], self._adfs._name_grammar)
 
+        addressed = load_address is not None or exec_address is not None
+        if addressed and (filetype is not None or datestamp is not None):
+            raise ValueError(
+                "a load or execution address cannot be combined with a filetype "
+                "or datestamp: they share the load/exec fields"
+            )
+        if addressed:
+            load_address = load_address or 0
+            exec_address = exec_address or 0
+        elif self._adfs.uses_typed_metadata or filetype is not None or datestamp is not None:
+            if filetype is None:
+                filetype = self._replaced_filetype()
+            load_address, exec_address = _stamped_load_exec(
+                _DATA_FILETYPE if filetype is None else filetype,
+                datetime.now() if datestamp is None else datestamp,
+            )
+        else:
+            load_address = exec_address = 0
+
         self._adfs._write_file(
             parts,
             data,
@@ -915,6 +964,15 @@ class ADFSPath(AcornPath):
             exec_address,
             None if access is None else Access(int(access)),
         )
+
+    def _replaced_filetype(self) -> int | None:
+        """The filetype of the typed file this write replaces, if any."""
+        if not self.exists() or self.is_dir():
+            return None
+        stat = self.stat()
+        if not is_datestamped(stat.load_address, stat.exec_address):
+            return None
+        return (stat.load_address >> 8) & 0xFFF
 
     @resolving_io
     def write_basic(
@@ -1013,8 +1071,7 @@ class ADFSPath(AcornPath):
         if datestamp is None:
             load_address = exec_address = 0
         else:
-            date_high, exec_address = encode_datestamp(datestamp)
-            load_address = 0xFFF00000 | (_DIRECTORY_FILETYPE << 8) | date_high
+            load_address, exec_address = _stamped_load_exec(_DATA_FILETYPE, datestamp)
 
         if parents:
             parent = self.parent

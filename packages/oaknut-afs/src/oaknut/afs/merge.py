@@ -25,6 +25,7 @@ from oaknut.afs.passwords import PASSWORDS_FILENAME
 if TYPE_CHECKING:
     from oaknut.afs.afs import AFS
     from oaknut.afs.path import AFSPath
+    from oaknut.afs.types import AfsDate
 
 
 ConflictPolicy = Literal["error", "skip", "overwrite"]
@@ -43,6 +44,7 @@ def merge(
     target_path: "AFSPath | None" = None,
     conflict: ConflictPolicy = "error",
     exclude: frozenset[str] | None = None,
+    date: "AfsDate | None" = None,
 ) -> None:
     """Copy a directory subtree from ``source`` to ``target``.
 
@@ -61,6 +63,9 @@ def merge(
     - ``"skip"``: leave the existing target entry alone.
     - ``"overwrite"``: replace the target entry (its old bytes
       are released back to the allocator).
+
+    Every entry keeps its source's date, directories included; ``date``
+    restamps every entry copied instead.
     """
     if exclude is None:
         exclude = _EXCLUDED_NAMES
@@ -115,7 +120,7 @@ def merge(
             # "error" mode was caught above.
 
         if src_stat.is_directory:
-            tgt_descendant.mkdir(access=src_stat.access)
+            tgt_descendant.mkdir(access=src_stat.access, date=date or src_stat.date)
         else:
             data = src_descendant.read_bytes()
             tgt_descendant.write_bytes(
@@ -123,7 +128,7 @@ def merge(
                 load_address=src_stat.load_address,
                 exec_address=src_stat.exec_address,
                 access=src_stat.access,
-                date=src_stat.date,
+                date=date or src_stat.date,
             )
 
 
