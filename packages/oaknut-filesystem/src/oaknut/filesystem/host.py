@@ -29,7 +29,13 @@ from datetime import datetime
 from pathlib import Path
 
 from oaknut.exception import ExitCode
-from oaknut.file import AcornMeta, FSError, MetaFormat
+from oaknut.file import (
+    AcornMeta,
+    FSError,
+    MetaFormat,
+    acorn_to_host_filename,
+    host_to_acorn_filename,
+)
 from oaknut.filesystem.capabilities import (
     AcornMetadata,
     Datestamped,
@@ -188,7 +194,9 @@ def _export_directory(
 
     unexported = 0
     for child in children:
-        child_host_path = host_dirpath / child.name
+        # A ``/`` in an Acorn leaf is the host's separator: swap it for
+        # ``.`` as RISC OS does; the sidecar keeps the true name.
+        child_host_path = host_dirpath / acorn_to_host_filename(child.name)
         if child.is_dir:
             unexported += _export_directory(
                 mount,
@@ -392,7 +400,7 @@ def _import_directory(
             # filename field, or a filename-encoded name) — it recovers a
             # name the host filename may have transliterated — falling back
             # to the host filename with any encoded suffix stripped.
-            host_leaf = entry.name.split(",", 1)[0]
+            host_leaf = host_to_acorn_filename(entry.name.split(",", 1)[0])
             sidecar_leaf = meta.name.rsplit(".", 1)[-1] if meta.name else None
             leaf = sidecar_leaf or host_leaf
             import_host_file(
@@ -411,7 +419,7 @@ def _import_directory(
             if flat:
                 sub = path  # a flat catalogue gathers files into one directory
             else:
-                sub = mount.join(path, entry.name)
+                sub = mount.join(path, host_to_acorn_filename(entry.name))
                 when = datestamp
                 if when is None and _keeps_host_dates(mount):
                     when = host_datestamp(entry)

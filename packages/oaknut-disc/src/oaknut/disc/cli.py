@@ -1685,7 +1685,7 @@ def get(
     load address carrying the RISC OS filetype marker is written as a
     ``,xxx`` filetype (the ``type-date`` reading) or as ``,load-exec``.
     """
-    from oaknut.file import MetaFormat
+    from oaknut.file import MetaFormat, acorn_to_host_filename
     from oaknut.filesystem import Lens, export_host_file
 
     _outer_filepath, path = parse_compound_path(compound_path)
@@ -1709,7 +1709,8 @@ def get(
         return
 
     if host_path is None:
-        host_path = Path(entry.name)
+        # A ``/`` in the Acorn leaf becomes ``.``, as RISC OS writes it.
+        host_path = Path(acorn_to_host_filename(entry.name))
 
     resolved_meta_format: MetaFormat | None
     if meta_format == "none":
@@ -1959,7 +1960,7 @@ def put(
     decimal, not hex. See :doc:`/cli/conventions/metadata` for the
     full mapping and trade-offs.
     """
-    from oaknut.file import AcornMeta, parse_address
+    from oaknut.file import AcornMeta, host_to_acorn_filename, parse_address
     from oaknut.filesystem import import_host_file
 
     access_override = _access_override(access_spec)
@@ -2019,7 +2020,7 @@ def put(
                 name_encoding=_name_encoding(mount),
             )
             data = host_path.read_bytes()
-            host_leaf = host_path.name.split(",", 1)[0]
+            host_leaf = host_to_acorn_filename(host_path.name.split(",", 1)[0])
         target = _put_target(
             mount,
             resolved.path,
