@@ -1385,16 +1385,32 @@ def materialise(
 
 @cli.command()
 @click.argument("compound_path", metavar="OUTER_PATH:INNER_PATH")
+@report_output(
+    reports={
+        "map": (
+            "The sector matrix: one cell per sector, . free and █ used. "
+            "Cosmetic, so produced only for the display format."
+        ),
+        "summary": "Total and free sector counts, the number of free regions and the largest.",
+        "regions": "One row per free region: its start sector and length in sectors.",
+    }
+)
 @force_options
-def freemap(compound_path: str, force_filesystem: str | None, force_geometry: str | None) -> None:
+def freemap(compound_path: str, force_filesystem: str | None, force_geometry: str | None):
     """Show the free-space map as a sector matrix.
 
     Accepts a ``COMPOUND_PATH``; a partition prefix scopes the map to that
     partition. Each cell is one sector — ``.`` free, ``█`` used — laid
-    out in rows sized to the terminal.
+    out in rows sized to the terminal. A summary and the list of free
+    regions follow; with ``--as tsv`` or ``--as json`` only those two are
+    produced, as the matrix carries nothing the regions don't.
+
+    Sectors are counted in the partition's own sector size.
     """
     import shutil
 
+    from asyoulikeit.scalar_data import ScalarContent
+    from asyoulikeit.tabular_data import Report, Reports, TableContent
     from oaknut.filesystem import FreeMap
 
     with resolve_mount(
@@ -1405,22 +1421,31 @@ def freemap(compound_path: str, force_filesystem: str | None, force_geometry: st
             raise click.ClickException(f"{resolved.filesystem} provides no free-space map")
         data = mount.free_map()
 
-    width = shutil.get_terminal_size((80, 24)).columns
-    click.echo("Legend: █ = used, . = free")
-    click.echo()
-    for line in _render_free_map_lines(data, width):
-        click.echo(line)
-    click.echo()
+    lengths = [length for _, length in data.free_regions]
+    summary = kv_table(
+        "Free space",
+        [
+            ("total_sectors", "Sectors", data.total_sectors),
+            ("free_sectors", "Free", sum(lengths)),
+            ("regions", "Regions", len(lengths)),
+            ("largest_region", "Largest", max(lengths, default=0)),
+        ],
+    )
 
-    total_free = sum(length for _, length in data.free_regions)
-    if data.free_regions:
-        largest = max(length for _, length in data.free_regions)
-        click.echo(
-            f"Free: {total_free} of {data.total_sectors} sectors in "
-            f"{len(data.free_regions)} region(s) (largest {largest} contiguous)"
-        )
-    else:
-        click.echo(f"Free: 0 of {data.total_sectors} sectors")
+    regions = TableContent(title="Free regions")
+    regions.add_column("start_sector", "Start", header=True)
+    regions.add_column("length_sectors", "Length")
+    for start, length in data.free_regions:
+        regions.add_row(start_sector=start, length_sectors=length)
+
+    sections = {}
+    if click.get_current_context().params.get("as_format") == "display":
+        width = shutil.get_terminal_size((80, 24)).columns
+        matrix = "\n".join(["Legend: █ = used, . = free", "", *_render_free_map_lines(data, width)])
+        sections["map"] = Report(data=ScalarContent(matrix))
+    sections["summary"] = Report(data=summary)
+    sections["regions"] = Report(data=regions)
+    return Reports(sections)
 
 
 @cli.command(name="storage-order")
