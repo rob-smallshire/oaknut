@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 from oaknut.adfs import ADFS, ADFS_S
+from oaknut.file.datestamp import decode_datestamp
 from oaknut.filesystem import (
     Datestamped,
     Filetyped,
@@ -156,6 +157,7 @@ class TestOrthogonalPreservation:
 
 import pytest  # noqa: E402
 from oaknut.adfs import (  # noqa: E402
+    ADFS_D,
     ADFS_E,
     ADFS_E_PLUS,
     ADFS_F,
@@ -267,3 +269,76 @@ class TestRiscOsCorpusMetadata:
                 assert typed >= len(files) * 3 // 4, (image, typed, len(files))
             finally:
                 reader.__exit__(None, None, None)
+
+
+class TestMkdirDatestamp:
+    """RISC OS stamps each new directory with the Data type and the time of
+    its creation, as its own discs show (e.g. load &FFFFFD44 on
+    E_RISCOS310_NewLook.adf); the 8-bit S/M/L formats keep plain zero
+    addresses. Issue #99."""
+
+    @pytest.mark.parametrize(
+        "fmt",
+        [ADFS_D, ADFS_E, ADFS_F, ADFS_G, ADFS_E_PLUS, ADFS_F_PLUS, ADFS_G_PLUS],
+        ids=["D", "E", "F", "G", "E+", "F+", "G+"],
+    )
+    def test_typed_format_stamps_data_and_now(self, fmt, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        before = datetime.now() - timedelta(milliseconds=10)
+        with ADFS.create_file(str(image_filepath), fmt, title="TYPED") as adfs:
+            (adfs.root / "NewDir").mkdir()
+            stat = (adfs.root / "NewDir").stat()
+        after = datetime.now()
+        assert (stat.load_address >> 8) == 0xFFFFFD  # marker + Data &FFD
+        when = decode_datestamp(stat.load_address, stat.exec_address)
+        assert when is not None
+        assert before <= when <= after
+
+    def test_explicit_datestamp_is_stored_exactly(self, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        with ADFS.create_file(str(image_filepath), ADFS_E, title="TYPED") as adfs:
+            (adfs.root / "NewDir").mkdir(datestamp=_WHEN)
+            stat = (adfs.root / "NewDir").stat()
+        assert (stat.load_address >> 8) == 0xFFFFFD
+        assert decode_datestamp(stat.load_address, stat.exec_address) == _WHEN
+
+    def test_parents_share_the_datestamp(self, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        with ADFS.create_file(str(image_filepath), ADFS_E, title="TYPED") as adfs:
+            (adfs.root / "Outer" / "Inner").mkdir(parents=True, datestamp=_WHEN)
+            outer = (adfs.root / "Outer").stat()
+            inner = (adfs.root / "Outer" / "Inner").stat()
+        for stat in (outer, inner):
+            assert decode_datestamp(stat.load_address, stat.exec_address) == _WHEN
+
+    def test_eight_bit_format_keeps_zero_addresses(self, tmp_path):
+        image_filepath = tmp_path / "plain.ads"
+        with ADFS.create_file(str(image_filepath), ADFS_S, title="PLAIN") as adfs:
+            (adfs.root / "NewDir").mkdir()
+            stat = (adfs.root / "NewDir").stat()
+        assert (stat.load_address, stat.exec_address) == (0, 0)
+
+    def test_eight_bit_format_honours_explicit_datestamp(self, tmp_path):
+        image_filepath = tmp_path / "plain.ads"
+        with ADFS.create_file(str(image_filepath), ADFS_S, title="PLAIN") as adfs:
+            (adfs.root / "NewDir").mkdir(datestamp=_WHEN)
+            stat = (adfs.root / "NewDir").stat()
+        assert decode_datestamp(stat.load_address, stat.exec_address) == _WHEN
+
+    def test_stamped_directory_leaves_disc_valid(self, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        with ADFS.create_file(str(image_filepath), ADFS_E, title="TYPED") as adfs:
+            (adfs.root / "NewDir").mkdir()
+        with ADFS.from_file(image_filepath, read_only=True) as adfs:
+            assert adfs.validate() == []
+
+    def test_mount_make_directory_passes_datestamp(self, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        with ADFS.create_file(str(image_filepath), ADFS_E, title="TYPED"):
+            pass
+        reader, mount = _mount(image_filepath, writable=True)
+        try:
+            mount.make_directory("$.NewDir", datestamp=_WHEN)
+            assert mount.datestamp("$.NewDir") == _WHEN
+        finally:
+            reader.__exit__(None, None, None)

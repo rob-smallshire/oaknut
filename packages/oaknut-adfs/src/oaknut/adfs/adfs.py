@@ -18,6 +18,7 @@ import mmap
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator, Union
@@ -72,6 +73,7 @@ from oaknut.adfs.new_map import (
 from oaknut.discimage.surface import DiscImage, SurfaceSpec
 from oaknut.discimage.unified_disc import UnifiedDisc
 from oaknut.file import AccessContext, AcornMeta, AcornPath, MetaFormat, resolving_io
+from oaknut.file.datestamp import encode_datestamp
 from oaknut.file.host_bridge import (
     DEFAULT_EXPORT_META_FORMAT,
     DEFAULT_IMPORT_META_FORMATS,
@@ -118,6 +120,8 @@ _D_MAP_ROOT_SECTOR = 4
 _D_SECTOR_SIZE = 1024  # D format's physical sector size (S/M/L use 256)
 _OLD_DIR_SECTORS = 5  # Old directory occupies 5 sectors
 _OLD_FSM_SECTORS = 2  # Old free space map occupies sectors 0-1
+# RISC OS stamps a new directory with the Data type alongside its datestamp.
+_DIRECTORY_FILETYPE = 0xFFD
 
 
 # --- ADFS format constants ---
@@ -961,10 +965,22 @@ class ADFSPath(AcornPath):
         self._adfs._unlink_file(self._path.split("."))
 
     @resolving_io
-    def mkdir(self, *, parents: bool = False, exist_ok: bool = False) -> None:
+    def mkdir(
+        self,
+        *,
+        parents: bool = False,
+        exist_ok: bool = False,
+        datestamp: datetime | None = None,
+    ) -> None:
         """Create a new directory at this path.
 
         Mirrors :meth:`pathlib.Path.mkdir`.
+
+        On the Arthur/RISC OS formats (those whose load/exec hold a
+        filetype and datestamp — see :attr:`ADFS.uses_typed_metadata`),
+        the new directory is stamped as RISC OS stamps one: the Data
+        (``&FFD``) type and the time of its creation. The 8-bit S/M/L
+        formats leave load/exec zero unless a *datestamp* is given.
 
         Args:
             parents: If ``True``, missing intermediate directories are
@@ -973,6 +989,9 @@ class ADFSPath(AcornPath):
             exist_ok: If ``True``, do not raise when this path already
                 resolves to a directory. A non-directory at the path
                 still raises. Default ``False``.
+            datestamp: The naive datetime to stamp the directory (and
+                any ancestors ``parents`` creates) with. Defaults to now
+                on the typed formats; pass one for deterministic output.
 
         Raises:
             ADFSPathError: If the path is root, parent is not found
@@ -986,17 +1005,30 @@ class ADFSPath(AcornPath):
             raise ADFSPathError("Cannot mkdir root directory")
         _validate_adfs_leaf(self._path.split(".")[-1], self._adfs._name_grammar)
 
+        # Resolve "now" once, so the ancestors created below share it, and
+        # encode before creating anything, so an out-of-range datestamp
+        # leaves no directory behind.
+        if datestamp is None and self._adfs.uses_typed_metadata:
+            datestamp = datetime.now()
+        if datestamp is None:
+            load_address = exec_address = 0
+        else:
+            date_high, exec_address = encode_datestamp(datestamp)
+            load_address = 0xFFF00000 | (_DIRECTORY_FILETYPE << 8) | date_high
+
         if parents:
             parent = self.parent
             if not parent.exists():
-                parent.mkdir(parents=True, exist_ok=True)
+                parent.mkdir(parents=True, exist_ok=True, datestamp=datestamp)
 
         if exist_ok and self.exists():
             if self.is_dir():
                 return
             raise ADFSPathError(f"'{self._path}' already exists as a file")
 
-        self._adfs._mkdir(self._path.split("."))
+        self._adfs._mkdir(
+            self._path.split("."), load_address=load_address, exec_address=exec_address
+        )
 
     @resolving_io
     def rmdir(self) -> None:
@@ -3242,8 +3274,10 @@ class ADFS:
             path_parts[:-1],
         )
 
-    def _mkdir(self, path_parts: list[str]) -> None:
-        """Create a new directory on the disc image."""
+    def _mkdir(
+        self, path_parts: list[str], *, load_address: int = 0, exec_address: int = 0
+    ) -> None:
+        """Create a new directory on the disc image with the given load/exec."""
         dirname = path_parts[-1]
         parent_dir, parent_disc_address = self._resolve_parent(path_parts)
 
@@ -3276,8 +3310,8 @@ class ADFS:
         # Add directory entry to parent
         new_entry = _ADFSDirectoryEntry(
             name=dirname,
-            load_address=0,
-            exec_address=0,
+            load_address=load_address,
+            exec_address=exec_address,
             length=self._dir_format.size_in_bytes,
             indirect_disc_address=address,
             sequence_number=0,
