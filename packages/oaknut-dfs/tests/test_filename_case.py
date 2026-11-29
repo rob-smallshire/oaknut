@@ -62,6 +62,26 @@ class TestDirectoryCase:
         assert (dfs.root / "b").exists()
         assert "Game" in [p.name for p in (dfs.root / "B").iterdir()]
 
+    @pytest.mark.parametrize("disc_format", FORMATS)
+    def test_root_lists_each_directory_once_under_either_case(self, disc_format):
+        # T and t are one directory to DFS (*DIR t is *DIR T), so the root
+        # lists it once, under the case first stored (#51).
+        dfs = DFS.create(disc_format)
+        dfs.path("T.UPPER").write_bytes(b"u")
+        dfs.path("t.lower").write_bytes(b"l")
+        dfs.path("r.only").write_bytes(b"r")
+        names = [p.name for p in dfs.root.iterdir()]
+        assert len(names) == 2
+        assert {name.upper() for name in names} == {"R", "T"}
+
+    @pytest.mark.parametrize("disc_format", FORMATS)
+    def test_walk_reaches_every_file_exactly_once(self, disc_format):
+        dfs = DFS.create(disc_format)
+        for name in ("T.UPPER", "t.lower", "r.only", "$.boot"):
+            dfs.path(name).write_bytes(b"x")
+        walked = [f.path for d in dfs.root.iterdir() for f in d.iterdir()]
+        assert sorted(walked) == sorted(f.path for f in dfs.files)
+
 
 class TestLookupIsCaseInsensitive:
     @pytest.mark.parametrize("disc_format", FORMATS)
