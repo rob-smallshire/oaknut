@@ -43,7 +43,7 @@ from oaknut.cli.reports import (
     text_cell,
 )
 
-__version__ = "13.6.1"
+__version__ = "13.7.0"
 
 __all__ = [
     "COMMAND_KIND",
