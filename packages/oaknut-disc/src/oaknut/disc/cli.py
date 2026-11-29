@@ -3179,11 +3179,17 @@ def gather_cmd(
     default=None,
     help="Set the new directory's title (ADFS only; DFS/AFS directories have none).",
 )
+@click.option(
+    "--datestamp",
+    default=None,
+    help="Datestamp the new directory: 'now' (the default) or an ISO 8601 local time.",
+)
 @force_options
 def mkdir(
     compound_path: str,
     p: bool,
     dir_title: str | None,
+    datestamp: str | None,
     force_filesystem: str | None,
     force_geometry: str | None,
 ) -> None:
@@ -3192,12 +3198,19 @@ def mkdir(
     Accepts a ``COMPOUND_PATH``. ``--title`` additionally sets the new
     directory's title, which only ADFS supports — passing it for an
     AFS directory is an error (DFS has no directories at all).
+
+    The new directory — and any parents ``-p`` creates — is datestamped
+    with the time of its creation, as RISC OS and the Level 3 File
+    Server do; on the 8-bit ADFS formats it is left unstamped.
+    ``--datestamp`` supplies the datestamp instead, for reproducible
+    images.
     """
     from oaknut.filesystem import HierarchicalDirectories
 
     _outer_filepath, path = parse_compound_path(compound_path)
     if not path:
         raise click.UsageError("PATH is required")
+    when = _parse_datestamp(datestamp) if datestamp is not None else None
     with resolve_mount(
         compound_path,
         writable=True,
@@ -3210,7 +3223,7 @@ def mkdir(
         if not isinstance(mount, HierarchicalDirectories):
             raise click.ClickException(f"mkdir is not supported for {resolved.filesystem} images")
         target = resolved.path or mount.path_root()
-        mount.make_directory(target, parents=p, exist_ok=p, title=dir_title)
+        mount.make_directory(target, parents=p, exist_ok=p, title=dir_title, datestamp=when)
 
 
 _alias("*CDIR", "mkdir")

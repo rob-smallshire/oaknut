@@ -66,6 +66,30 @@ class TestADFSDirectoryDatestamp:
         assert got.exit_code == 0, got.output
         assert "2024-03-01T14:22:08" in got.output
 
+    def test_mkdir_stamps_new_directory(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = tmp_path / "test.adf"
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        assert _run(runner, "mkdir", f"{image_filepath}:$.TestDir").exit_code == 0
+        got = _run(runner, "get-datestamp", "--as", "tsv", f"{image_filepath}:$.TestDir")
+        assert got.exit_code == 0, got.output
+        assert got.output.strip()  # stamped with the time of creation
+
+    def test_mkdir_datestamp_option(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = tmp_path / "test.adf"
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        result = _run(
+            runner,
+            "mkdir",
+            "-p",
+            "--datestamp",
+            "2024-03-01T14:22:08",
+            f"{image_filepath}:$.Outer.Inner",
+        )
+        assert result.exit_code == 0, result.output
+        for path in ("$.Outer", "$.Outer.Inner"):
+            got = _run(runner, "get-datestamp", "--as", "display", f"{image_filepath}:{path}")
+            assert "2024-03-01T14:22:08" in got.output
+
     def test_stat_shows_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
         image_filepath = self._stamped_directory_image(runner, tmp_path)
         got = _run(runner, "stat", "--as", "display", f"{image_filepath}:$.TestDir")
