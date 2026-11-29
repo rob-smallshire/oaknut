@@ -35,6 +35,18 @@ class TestLineFraming:
         # 10<space>PRINT  ->  body is space + PRINT token.
         assert detokenise(_program((10, b"\x20\xf1"))) == "10 PRINT\n"
 
+    @pytest.mark.parametrize("marker", [0x80, 0xB3, 0xE1, 0xF2, 0xFF])
+    def test_any_top_bit_set_byte_after_cr_ends_the_program(self, marker):
+        # The BASIC ROM tests only bit 7 of the byte after &0D, so a
+        # program ending &0D &F2 is as complete as one ending &0D &FF (#43).
+        program = b"\x0d\x00\x0a\x07\xf4\x20\x41\x0d" + bytes((marker,))
+        assert detokenise(program) == "10REM A\n"
+
+    def test_bytes_after_the_terminator_are_ignored(self):
+        # Data appended after the end marker is not part of the program.
+        program = b"\x0d\x00\x0a\x07\xf4\x20\x41\x0d\xf2\x99\x0d\x00"
+        assert detokenise(program) == "10REM A\n"
+
     def test_multiple_lines_in_order(self):
         program = _program((10, b"\x20\xf1"), (20, b"\x20\xe0"))
         assert detokenise(program) == "10 PRINT\n20 END\n"
