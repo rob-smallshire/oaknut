@@ -179,6 +179,31 @@ class TestName:
         meta = _meta("TAPE HELLO 00001900 00008023")
         assert (meta.name, meta.load_address) == ("HELLO", 0x1900)
 
+    def test_tape_prefix_is_recorded(self):
+        assert _meta("TAPE HELLO 00001900 00008023").tape
+        assert not _meta("HELLO 00001900 00008023").tape
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "TAPE GAME 00001900 00008023 Locked",
+            "TAPE GAME 00001900 00008023 L",
+            "TAPE GAME 00001900 00008023 00000100 L",
+            "TAPE GAME LOCKED",
+        ],
+    )
+    def test_a_lock_on_a_tape_line_means_run_only(self, line):
+        # On cassette, bbcim's Locked is *RUN-only protection (#74): owner E
+        # without R.
+        assert _meta(line).access == 0x04
+
+    def test_a_lock_without_tape_still_means_locked_on_dfs(self):
+        assert _meta("GAME 00001900 00008023 Locked").access == 0x19
+
+    def test_a_quoted_tape_is_a_name_not_the_prefix(self):
+        meta = _meta('"TAPE" 00001900 00008023 Locked')
+        assert (meta.name, meta.tape, meta.access) == ("TAPE", False, 0x19)
+
     def test_an_unterminated_quoted_name_is_invalid(self):
         assert parse_inf_line('"MY FILE 00001900 00008023') is None
 

@@ -11,7 +11,9 @@ Supports two INF flavours:
   silent, oaknut follows J.G. Harston (*Storing Acorn/BBC metadata on
   other systems*, https://mdfs.net/Docs/Comp/BBC/Filing/Metadata): a lock
   marker means ``&19``, an omitted access field ``&33``, and an omitted
-  exec address is the load address.
+  exec address is the load address. On a ``TAPE`` line a lock marker
+  means ``*RUN``-only (``&04``), as bbcim, which introduced the format,
+  defines it for cassette files.
 - **PiEconetBridge**: ``owner load exec perm [homeof]``, whose perm byte
   has its own layout (see :mod:`oaknut.file.pieb`).
 """
@@ -40,6 +42,9 @@ _DEFAULT_ACCESS = 0x33
 #: (J.G. Harston; the Stardot specification permits implying other bits).
 _LOCKED_ACCESS = 0x19
 _LOCK_MARKERS = frozenset({"Locked", "LOCKED", "L"})
+#: Access for a lock marker on a ``TAPE`` line: on cassette, bbcim's lock
+#: is ``*RUN``-only protection, so owner ``E`` without ``R``.
+_TAPE_LOCKED_ACCESS = 0x04
 
 #: The Stardot specification's case-sensitive access letters.
 _SYMBOLIC_BITS = {
@@ -186,10 +191,13 @@ def _address(field: str) -> int:
     return value
 
 
-def _symbolic_access(field: str) -> int | None:
-    """An access field that can only be access, or ``None`` if it may be hex."""
+def _symbolic_access(field: str, locked_access: int = _LOCKED_ACCESS) -> int | None:
+    """An access field that can only be access, or ``None`` if it may be hex.
+
+    A lock marker gives *locked_access*: ``&19`` on disc, run-only on tape.
+    """
     if field in _LOCK_MARKERS:
-        return _LOCKED_ACCESS
+        return locked_access
     if field in ("E", "e", "D", "d"):
         return _SYMBOLIC_BITS[field]
     if "/" in field:
@@ -217,12 +225,14 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
     if name_field is None:
         return None
     name, quoted = name_field
-    if not quoted and name == "TAPE" and not scanner.at_end():
+    tape = not quoted and name == "TAPE" and not scanner.at_end()
+    if tape:
         # The deprecated TAPE prefix: the next field is the name.
         name_field = scanner.string_field()
         if name_field is None:
             return None
         name, quoted = name_field
+    locked_access = _TAPE_LOCKED_ACCESS if tape else _LOCKED_ACCESS
 
     load_address = exec_address = access = None
     unreadable_access = False
@@ -234,7 +244,7 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
                 break  # extra info fields, or NEXT: nothing further is metadata
             if position == 0:
                 # Load address (syntaxes 1 and 2), or access alone (syntax 3).
-                symbolic = _symbolic_access(field)
+                symbolic = _symbolic_access(field, locked_access)
                 if symbolic is not None:
                     access = symbolic
                     break
@@ -244,11 +254,11 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
             elif position == 2:
                 # Length (syntax 1), or a DFS lock marker (syntax 2).
                 if field in _LOCK_MARKERS:
-                    access = _LOCKED_ACCESS
+                    access = locked_access
                     break
                 int(field, 16)
             elif position == 3:
-                symbolic = _symbolic_access(field)
+                symbolic = _symbolic_access(field, locked_access)
                 if symbolic is not None:
                     access = symbolic
                 else:
@@ -273,7 +283,13 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
         if access is None and not unreadable_access:
             access = _DEFAULT_ACCESS
 
-    meta = AcornMeta(load_address=load_address, exec_address=exec_address, access=access, name=name)
+    meta = AcornMeta(
+        load_address=load_address,
+        exec_address=exec_address,
+        access=access,
+        name=name,
+        tape=tape,
+    )
     if load_address is not None:
         meta.filetype = meta.infer_filetype()
     return SOURCE_INF_TRAD, meta

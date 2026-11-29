@@ -24,6 +24,10 @@ class AcornMeta:
             the source has no name. Populated by the import readers so an
             importer can recover a name the host filename may have
             transliterated; filesystem writes ignore it.
+        tape: The metadata source marked the file as from cassette (a
+            traditional INF's ``TAPE`` prefix), so its lock means
+            ``*RUN``-only rather than locked on disc. Filesystem writes
+            ignore it.
     """
 
     load_address: int | None = None
@@ -31,6 +35,7 @@ class AcornMeta:
     access: int | None = None
     filetype: int | None = None
     name: str | None = None
+    tape: bool = False
 
     @property
     def has_metadata(self) -> bool:
