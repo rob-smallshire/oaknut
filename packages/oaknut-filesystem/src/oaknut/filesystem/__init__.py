@@ -89,6 +89,14 @@ from oaknut.filesystem.geometry import (
     region_reader,
     winchester_geometry,
 )
+from oaknut.filesystem.host import (
+    export_datestamp,
+    export_host_file,
+    export_host_tree,
+    import_datestamp,
+    import_host_file,
+    import_host_tree,
+)
 from oaknut.filesystem.identification import (
     Confidence,
     Identification,
@@ -112,6 +120,13 @@ __all__ = [
     "destination_access",
     "plan_copy",
     "wildcard_matcher",
+    # the host boundary
+    "export_datestamp",
+    "export_host_file",
+    "export_host_tree",
+    "import_datestamp",
+    "import_host_file",
+    "import_host_tree",
     # contract
     "Filesystem",
     "FILESYSTEM_KIND",

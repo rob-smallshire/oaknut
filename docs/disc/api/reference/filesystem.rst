@@ -275,6 +275,34 @@ like ``*Copy``'s ``S`` option.
 .. autofunction:: oaknut.filesystem.wildcard_matcher
 
 
+Copying to and from the host
+----------------------------
+
+Trees and single files cross between a mount and the host filesystem
+with their Acorn metadata in a host side-channel (see
+:class:`~oaknut.file.MetaFormat`) and their datestamp as the host
+object's modification time, the naive datestamp read as UTC.
+
+Export sets each host file's and directory's modification time from its
+source's datestamp. Import keeps a datestamp the metadata already
+encodes, otherwise takes the host modification time where the mount can
+hold it without loss: not on 8-bit ADFS, whose load/exec hold addresses,
+and on ADFS not for a file whose metadata gives real load/exec addresses.
+``datestamp=`` restamps everything an import writes.
+
+.. autofunction:: oaknut.filesystem.export_host_tree
+
+.. autofunction:: oaknut.filesystem.export_host_file
+
+.. autofunction:: oaknut.filesystem.import_host_tree
+
+.. autofunction:: oaknut.filesystem.import_host_file
+
+.. autofunction:: oaknut.filesystem.export_datestamp
+
+.. autofunction:: oaknut.filesystem.import_datestamp
+
+
 Exceptions
 ----------
 
