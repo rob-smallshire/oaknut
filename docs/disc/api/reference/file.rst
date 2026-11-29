@@ -202,3 +202,15 @@ Host filesystem helpers
    :members:
 
 .. autofunction:: oaknut.file.resolving_io
+
+
+Host datestamps
+---------------
+
+An Acorn datestamp records no timezone; a host modification time is an
+absolute instant. These helpers cross between the two by reading the
+naive datestamp as UTC, so nothing is shifted and a round trip is exact.
+
+.. autofunction:: oaknut.file.host_datestamp
+
+.. autofunction:: oaknut.file.set_host_datestamp

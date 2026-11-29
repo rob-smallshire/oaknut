@@ -14,7 +14,8 @@ this module works in naive local time throughout.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import os
+from datetime import datetime, timedelta, timezone
 
 from oaknut.file.exceptions import DatestampRangeError
 
@@ -87,3 +88,37 @@ def encode_datestamp(when: datetime) -> tuple[int, int]:
             "(1900-01-01 to the 40-bit centisecond overflow)"
         )
     return (centiseconds >> 32) & 0xFF, centiseconds & 0xFFFFFFFF
+
+
+# -- The host boundary -------------------------------------------------------
+#
+# An Acorn datestamp records no timezone (see docs/dev/risc-os-datestamps.md),
+# whereas a host modification time is an absolute instant. Crossing between
+# them reads the naive value as UTC: nothing is shifted, so the digits a disc
+# shows are the digits the host shows in UTC, and a round trip is exact.
+
+
+def host_datestamp(host_path: str | os.PathLike) -> datetime:
+    """The modification time of the host file or directory at *host_path*.
+
+    Returned as a naive datetime, the UTC reading of the host's instant,
+    to match the naive datestamps Acorn filesystems keep.
+    """
+    mtime_ns = os.stat(host_path).st_mtime_ns
+    seconds, nanoseconds = divmod(mtime_ns, 1_000_000_000)
+    instant = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    return instant.replace(tzinfo=None, microsecond=nanoseconds // 1_000)
+
+
+def set_host_datestamp(host_path: str | os.PathLike, when: datetime) -> None:
+    """Set the modification time of the host object at *host_path* to *when*.
+
+    *when* is a naive datestamp, read as UTC. The access time is kept.
+    """
+    delta = when.replace(tzinfo=timezone.utc) - _UNIX_EPOCH
+    mtime_ns = (delta.days * 86_400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1_000
+    atime_ns = os.stat(host_path).st_atime_ns
+    os.utime(host_path, ns=(atime_ns, mtime_ns))
+
+
+_UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
