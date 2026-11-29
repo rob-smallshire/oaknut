@@ -447,13 +447,20 @@ def ls(
     addr_digits = _address_digits(mount)
     for child in sorted(mount.iter_entries(target), key=lambda e: _natural_name_key(e.name)):
         if child.is_dir:
+            # A directory's datestamp follows the same lens as a file's: RISC
+            # OS stamps directories too, and AFS dates them natively.
+            dir_datestamp_str = ""
+            if has_datestamp and (typed_view or not encodes_in_load_exec):
+                when = mount.datestamp(child.path)
+                if when is not None:
+                    dir_datestamp_str = datestamp_cell(when, mount.datestamp_resolution)
             row = {
                 "name": text_cell(child.name),
                 "type": "dir",
                 "load": "",
                 "exec": "",
                 "filetype": "",
-                "datestamp": "",
+                "datestamp": dir_datestamp_str,
                 "length": sum(1 for _ in mount.iter_entries(child.path)),
                 "attr": "",
             }
@@ -745,6 +752,20 @@ def stat(
         tc.add_column("attr", "Attr")
         row["attr"] = _format_access(Access(meta.access)) if meta.access is not None else ""
     else:
+        if entry.is_dir and isinstance(mount, Datestamped):
+            # A directory carries no filetype or addresses to show, but it
+            # does carry a datestamp: RISC OS stamps directories, and AFS
+            # dates them natively. Same lens rule as a file's datestamp.
+            lens = _resolve_metadata_lens(metadata_lens, raw_addresses, mount)
+            when = (
+                mount.datestamp(bare)
+                if lens is Lens.TYPE_DATE or not isinstance(mount, Filetyped)
+                else None
+            )
+            tc.add_column("datestamp", "Datestamp", omit_if_empty_for={Audience.HUMAN})
+            row["datestamp"] = (
+                datestamp_cell(when, mount.datestamp_resolution) if when is not None else ""
+            )
         tc.add_column("length", "Length")
         row["length"] = entry.length
     tc.add_column("dir", "Dir")
@@ -3710,7 +3731,7 @@ def set_filetype(
 )
 @force_options
 def get_datestamp(compound_path: str, force_filesystem: str | None, force_geometry: str | None):
-    """Print a file's datestamp.
+    """Print a file's or directory's datestamp.
 
     Accepts a ``COMPOUND_PATH``.
 
@@ -3757,12 +3778,13 @@ def set_datestamp(
     force_filesystem: str | None,
     force_geometry: str | None,
 ) -> None:
-    """Set a file's datestamp.
+    """Set a file's or directory's datestamp.
 
     Accepts a ``COMPOUND_PATH`` and a ``DATETIME`` — ``now`` or an ISO
     8601 local date-time (e.g. ``2024-03-01T14:22:08``). On ADFS this
-    stamps the load/exec fields; a file that was not already typed is
-    given the Data (&FFD) type. AFS records only the calendar day.
+    stamps the load/exec fields; an object that was not already typed is
+    given the Data (&FFD) type, as RISC OS gives its directories. AFS
+    records only the calendar day.
     """
     from oaknut.filesystem import Datestamped
 
@@ -3786,8 +3808,6 @@ def set_datestamp(
         for target in _iter_target_paths(
             mount, target_pattern, recursive=recursive, wildcards=wildcards
         ):
-            if mount.stat(target).is_dir:
-                continue  # a directory carries no datestamp
             if dry_run:
                 click.echo(f"would set-datestamp {target} {when.isoformat()}")
                 continue

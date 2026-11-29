@@ -41,6 +41,38 @@ class TestADFSVerbs:
         assert "untyped" in got.output
 
 
+class TestADFSDirectoryDatestamp:
+    # RISC OS stamps directories just as it stamps files: the load/exec
+    # pair carries the &FFF marker, the Data filetype and a datestamp
+    # (e.g. load &FFFFFD44 on E_RISCOS310_NewLook.adf). Issue #99.
+
+    def _stamped_directory_image(self, runner: CliRunner, tmp_path: Path) -> Path:
+        image_filepath = tmp_path / "test.adf"
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        assert _run(runner, "mkdir", f"{image_filepath}:$.TestDir").exit_code == 0
+        result = _run(runner, "set-datestamp", f"{image_filepath}:$.TestDir", "2024-03-01T14:22:08")
+        assert result.exit_code == 0, result.output
+        return image_filepath
+
+    def test_set_get_datestamp_on_directory_round_trips(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._stamped_directory_image(runner, tmp_path)
+        got = _run(runner, "get-datestamp", "--as", "display", f"{image_filepath}:$.TestDir")
+        assert got.exit_code == 0, got.output
+        assert "2024-03-01T14:22:08" in got.output
+
+    def test_ls_shows_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._stamped_directory_image(runner, tmp_path)
+        got = _run(runner, "ls", "--as", "display", "--detailed", f"{image_filepath}:$")
+        assert got.exit_code == 0, got.output
+        assert "2024-03-01T14:22:08" in got.output
+
+    def test_stat_shows_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = self._stamped_directory_image(runner, tmp_path)
+        got = _run(runner, "stat", "--as", "display", f"{image_filepath}:$.TestDir")
+        assert got.exit_code == 0, got.output
+        assert "2024-03-01T14:22:08" in got.output
+
+
 class TestADFSDisplay:
     # A RISC OS (New Map) disc's declared lens is type-date, so an unqualified
     # ls/stat decodes the filetype and datestamp by default.
@@ -217,6 +249,16 @@ class TestAFS:
         assert "2005-06-15" in got.output
         # Day resolution: the time of day is not part of the rendering.
         assert "14:30" not in got.output
+
+    def test_set_get_datestamp_on_directory(
+        self, runner: CliRunner, partitioned_image_with_files: Path
+    ):
+        image = partitioned_image_with_files
+        result = _run(runner, "set-datestamp", f"{image}:afs:$.GAMES", "2005-06-15T14:30:00")
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-datestamp", "--as", "display", f"{image}:afs:$.GAMES")
+        assert got.exit_code == 0, got.output
+        assert "2005-06-15" in got.output
 
     def test_set_filetype_errors_cleanly(
         self, runner: CliRunner, partitioned_image_with_files: Path
