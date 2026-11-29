@@ -73,11 +73,12 @@ class Surface:
                 f"exceeds surface bounds (0-{self.num_sectors})"
             )
 
-        # Delegate to DiscImage for physical sector access (optimized to merge contiguous sectors)
+        # Delegate to DiscImage for the physical layout (contiguous sectors
+        # merged). The view holds the image's buffer and these byte ranges,
+        # never slices of it, so it pins nothing the owner must close.
         sector_numbers = list(range(start_sector, start_sector + num_sectors))
-        views = self._disc_image.sector_views(self._index, sector_numbers)
-
-        return Sectors(views)
+        ranges = self._disc_image.sector_ranges(self._index, sector_numbers)
+        return Sectors.spanning(self._disc_image.buffer, ranges)
 
 
 @dataclass(frozen=True)
@@ -233,7 +234,27 @@ class DiscImage:
 
     def sector_views(self, surface_index: int, sector_numbers: list[int]) -> list[memoryview]:
         """
-        Get memoryviews for sectors on a surface, optimized to merge contiguous sectors.
+        Get memoryview slices for sectors on a surface, merging contiguous sectors.
+
+        The slices are the caller's to release: while any is alive, the
+        buffer's owner cannot close it (an ``mmap`` with a live exported
+        view refuses to close). :meth:`Surface.sector_range` uses
+        :meth:`sector_ranges` instead, so the views it makes pin nothing.
+
+        Args:
+            surface_index: Which surface (0-based)
+            sector_numbers: List of logical sector numbers within that surface (0-based)
+
+        Returns:
+            List of memoryview slices (may be fewer than len(sector_numbers) if sectors
+            are physically contiguous)
+        """
+        ranges = self.sector_ranges(surface_index, sector_numbers)
+        return [self._buffer[start:end] for start, end in ranges]
+
+    def sector_ranges(self, surface_index: int, sector_numbers: list[int]) -> list[tuple[int, int]]:
+        """
+        Get the byte ranges of sectors on a surface, merging contiguous sectors.
 
         This method encapsulates all knowledge of physical sector layout. When multiple
         sectors are physically adjacent in the buffer, they are merged into a single
@@ -244,8 +265,8 @@ class DiscImage:
             sector_numbers: List of logical sector numbers within that surface (0-based)
 
         Returns:
-            List of memoryview slices (may be fewer than len(sector_numbers) if sectors
-            are physically contiguous)
+            List of ``(start, end)`` byte offsets into the image's buffer (may be
+            fewer than len(sector_numbers) if sectors are physically contiguous)
 
         Raises:
             IndexError: If surface_index is out of range
@@ -300,5 +321,4 @@ class DiscImage:
         # Don't forget the last range
         merged_ranges.append((current_start, current_end))
 
-        # Create memoryviews for merged ranges
-        return [self._buffer[start:end] for start, end in merged_ranges]
+        return merged_ranges

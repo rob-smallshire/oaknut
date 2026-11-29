@@ -86,8 +86,8 @@ class UnifiedDisc:
                 f"exceeds disc bounds (0-{self.num_sectors})"
             )
 
-        # Collect sector views, splitting at surface boundaries
-        all_views: list[memoryview] = []
+        # Collect a view per surface, splitting at surface boundaries
+        parts: list[SectorsView] = []
         remaining = num_sectors
         current_sector = start_sector
 
@@ -99,11 +99,9 @@ class UnifiedDisc:
             available = surface.num_sectors - surface_sector
             take = min(remaining, available)
 
-            view = surface.sector_range(surface_sector, take)
-            # SectorsView wraps memoryviews; extract them
-            all_views.extend(view._views)
+            parts.append(surface.sector_range(surface_sector, take))
 
             current_sector += take
             remaining -= take
 
-        return SectorsView(all_views)
+        return SectorsView._joined(parts)
