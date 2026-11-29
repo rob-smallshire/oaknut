@@ -389,3 +389,94 @@ class TestRawAddressesDeprecated:
         ).output
         assert "Load" in out and "Exec" in out
         assert "Filetype" not in out and "Datestamp" not in out
+
+
+class TestCopyDatestamps:
+    """Copies keep each object's datestamp, directories included, unless
+    ``--datestamp`` restamps everything written (RISC OS ``*Copy``'s S)."""
+
+    def _image(self, runner, tmp_path, name):
+        image_filepath = tmp_path / name
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        return image_filepath
+
+    def _source(self, runner, tmp_path):
+        image_filepath = self._image(runner, tmp_path, "source.adf")
+        assert (
+            _run(
+                runner,
+                "mkdir",
+                "--datestamp",
+                "1993-05-25T15:51:13",
+                f"{image_filepath}:$.Games",
+            ).exit_code
+            == 0
+        )
+        host_filepath = tmp_path / "Elite"
+        host_filepath.write_bytes(b"elite")
+        result = _run(
+            runner,
+            "put",
+            "--datestamp",
+            "1994-06-01T09:30:00",
+            f"{image_filepath}:$.Games.Elite",
+            str(host_filepath),
+        )
+        assert result.exit_code == 0, result.output
+        return image_filepath
+
+    def _datestamp(self, runner, compound_path):
+        got = _run(runner, "get-datestamp", "--as", "display", compound_path)
+        assert got.exit_code == 0, got.output
+        return got.output
+
+    def test_cp_preserves_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(runner, "cp", "-r", f"{src}:$.Games", f"{dst}:$.Games")
+        assert result.exit_code == 0, result.output
+        assert "1993-05-25T15:51:13" in self._datestamp(runner, f"{dst}:$.Games")
+        assert "1994-06-01T09:30:00" in self._datestamp(runner, f"{dst}:$.Games.Elite")
+
+    def test_cp_datestamp_restamps(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(
+            runner,
+            "cp",
+            "-r",
+            "--datestamp",
+            "2001-02-03T04:05:06",
+            f"{src}:$.Games",
+            f"{dst}:$.Games",
+        )
+        assert result.exit_code == 0, result.output
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.Games")
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.Games.Elite")
+
+    def test_cp_datestamp_onto_dfs_errors(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = tmp_path / "dest.ssd"
+        assert _run(runner, "create", str(dst)).exit_code == 0
+        result = _run(runner, "cp", "--datestamp", "now", f"{src}:$.Games.Elite", f"{dst}:$.ELITE")
+        assert result.exit_code != 0
+        assert "datestamp" in result.output
+
+    def test_gather_preserves_directory_datestamp(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(runner, "gather", str(dst), str(src))
+        assert result.exit_code == 0, result.output
+        listing = _run(runner, "ls", "--as", "json", f"{dst}:$").output
+        (landed,) = [r["name"] for r in json.loads(listing)["reports"]["entries"]["rows"]]
+        assert "1993-05-25T15:51:13" in self._datestamp(runner, f"{dst}:$.{landed}.Games")
+
+    def test_gather_datestamp_restamps(self, runner: CliRunner, tmp_path: Path):
+        src = self._source(runner, tmp_path)
+        dst = self._image(runner, tmp_path, "dest.adf")
+        result = _run(runner, "gather", "--datestamp", "2001-02-03T04:05:06", str(dst), str(src))
+        assert result.exit_code == 0, result.output
+        listing = _run(runner, "ls", "--as", "json", f"{dst}:$").output
+        (landed,) = [r["name"] for r in json.loads(listing)["reports"]["entries"]["rows"]]
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.{landed}")
+        assert "2001-02-03T04:05:06" in self._datestamp(runner, f"{dst}:$.{landed}.Games.Elite")
