@@ -56,6 +56,7 @@ from oaknut.file.host_bridge import (
     export_with_metadata,
     import_with_metadata,
 )
+from oaknut.file.host_name import acorn_to_host_filename, host_to_acorn_filename
 from oaknut.file.inf import (
     format_pieb_inf_line,
     format_trad_inf_line,
@@ -77,6 +78,8 @@ from oaknut.file.xattr import (
 
 __all__ = [
     "Access",
+    "acorn_to_host_filename",
+    "host_to_acorn_filename",
     "AccessContext",
     "AccessConvention",
     "DIRECTORY_CONTEXT",

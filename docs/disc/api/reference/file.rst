@@ -204,6 +204,18 @@ Host filesystem helpers
 .. autofunction:: oaknut.file.resolving_io
 
 
+Host filenames
+--------------
+
+An Acorn leaf never holds ``.`` (Acorn's path separator) but may hold
+``/`` (the host's). These swap the two, as RISC OS's DOSFS does, so a
+leaf such as ``METAL/2`` has a host filename, ``METAL.2``, and back.
+
+.. autofunction:: oaknut.file.acorn_to_host_filename
+
+.. autofunction:: oaknut.file.host_to_acorn_filename
+
+
 Host datestamps
 ---------------
 
