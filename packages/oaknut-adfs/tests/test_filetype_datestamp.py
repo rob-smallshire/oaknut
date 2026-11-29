@@ -342,3 +342,71 @@ class TestMkdirDatestamp:
             assert mount.datestamp("$.NewDir") == _WHEN
         finally:
             reader.__exit__(None, None, None)
+
+
+class TestWriteBytesDatestamp:
+    """RISC OS stamps each file it saves with a filetype and the time; a
+    file written with no addresses gets the same. Explicit load/exec are
+    addresses and are kept. Issue #99."""
+
+    def _typed(self, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        return ADFS.create_file(str(image_filepath), ADFS_E, title="TYPED")
+
+    @pytest.mark.parametrize(
+        "fmt",
+        [ADFS_D, ADFS_E, ADFS_F, ADFS_G, ADFS_E_PLUS, ADFS_F_PLUS, ADFS_G_PLUS],
+        ids=["D", "E", "F", "G", "E+", "F+", "G+"],
+    )
+    def test_typed_format_stamps_data_and_now(self, fmt, tmp_path):
+        before = datetime.now() - timedelta(milliseconds=10)
+        with ADFS.create_file(str(tmp_path / "typed.adf"), fmt, title="TYPED") as adfs:
+            (adfs.root / "File").write_bytes(b"data")
+            stat = (adfs.root / "File").stat()
+        after = datetime.now()
+        assert (stat.load_address >> 8) == 0xFFFFFD
+        assert before <= decode_datestamp(stat.load_address, stat.exec_address) <= after
+
+    def test_explicit_addresses_are_kept(self, tmp_path):
+        with self._typed(tmp_path) as adfs:
+            (adfs.root / "File").write_bytes(b"data", load_address=0x1900, exec_address=0x8023)
+            stat = (adfs.root / "File").stat()
+        assert (stat.load_address, stat.exec_address) == (0x1900, 0x8023)
+
+    def test_explicit_filetype_and_datestamp(self, tmp_path):
+        with self._typed(tmp_path) as adfs:
+            (adfs.root / "File").write_bytes(b"data", filetype=0xFFF, datestamp=_WHEN)
+            stat = (adfs.root / "File").stat()
+        assert (stat.load_address >> 8) & 0xFFF == 0xFFF
+        assert decode_datestamp(stat.load_address, stat.exec_address) == _WHEN
+
+    def test_addresses_with_datestamp_is_an_error(self, tmp_path):
+        with self._typed(tmp_path) as adfs:
+            with pytest.raises(ValueError):
+                (adfs.root / "File").write_bytes(b"data", load_address=0x1900, datestamp=_WHEN)
+
+    def test_replacing_keeps_filetype_and_refreshes_date(self, tmp_path):
+        with self._typed(tmp_path) as adfs:
+            (adfs.root / "File").write_bytes(b"one", filetype=0xFFB, datestamp=_WHEN)
+            (adfs.root / "File").write_bytes(b"two")
+            stat = (adfs.root / "File").stat()
+        assert (stat.load_address >> 8) & 0xFFF == 0xFFB
+        assert decode_datestamp(stat.load_address, stat.exec_address) > _WHEN
+
+    def test_eight_bit_format_keeps_zero_addresses(self, tmp_path):
+        with ADFS.create_file(str(tmp_path / "plain.ads"), ADFS_S, title="PLAIN") as adfs:
+            (adfs.root / "File").write_bytes(b"data")
+            stat = (adfs.root / "File").stat()
+        assert (stat.load_address, stat.exec_address) == (0, 0)
+
+    def test_mount_write_bytes_stamps(self, tmp_path):
+        image_filepath = tmp_path / "typed.adf"
+        with ADFS.create_file(str(image_filepath), ADFS_E, title="TYPED"):
+            pass
+        reader, mount = _mount(image_filepath, writable=True)
+        try:
+            mount.write_bytes("$.File", b"data")
+            assert mount.filetype("$.File") == 0xFFD
+            assert mount.datestamp("$.File") is not None
+        finally:
+            reader.__exit__(None, None, None)

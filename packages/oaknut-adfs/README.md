@@ -91,7 +91,10 @@ execution address fields:
   (centiseconds since 1900) rather than genuine addresses. oaknut-adfs stores
   both the raw fields and, through the
   [`oaknut.filesystem`](https://github.com/rob-smallshire/oaknut/tree/master/packages/oaknut-filesystem)
-  capability layer, the decoded filetype and datestamp.
+  capability layer, the decoded filetype and datestamp. On the RISC OS
+  formats a file written with no addresses, and every new directory, is
+  stamped as RISC OS stamps it: Data (`&FFD`) and the time of writing —
+  pass `filetype=` / `datestamp=` to choose them.
 - **Access bits.** Owner and public read/write, plus the lock (`L`) bit, via
   the shared
   [`oaknut-file`](https://github.com/rob-smallshire/oaknut/tree/master/packages/oaknut-file)
@@ -157,9 +160,7 @@ from oaknut.adfs import ADFS, ADFS_E, ADFS_F_PLUS
 
 # An 800 KB New-map E disc.
 with ADFS.create_file("disc.adf", ADFS_E, title="RISCOS") as adfs:
-    (adfs.root / "$.ReadMe").write_bytes(
-        b"oaknut-adfs demo", load_address=0xFFFFFF00, exec_address=0x00000000
-    )
+    (adfs.root / "$.ReadMe").write_bytes(b"oaknut-adfs demo", filetype=0xFFF)  # Text
     (adfs.root / "$.Apps").mkdir()
 
 # A 1600 KB F+ disc, whose Big directories allow long filenames.
