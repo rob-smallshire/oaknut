@@ -114,6 +114,14 @@ flavours.
 
 .. autofunction:: oaknut.file.write_inf_file
 
+A directory's attribute file sits beside it, named for it with ``.inf``
+appended, and carries its Acorn name, access and extra info fields such
+as ``DIRTITLE``.
+
+.. autofunction:: oaknut.file.export_directory_metadata
+
+.. autofunction:: oaknut.file.import_directory_metadata
+
 
 Filename encoding
 -----------------

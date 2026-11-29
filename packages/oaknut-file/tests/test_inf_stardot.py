@@ -234,6 +234,37 @@ class TestExtraInfo:
         meta = _meta("$.F 00001900 00008023 CRC=1234")
         assert (meta.exec_address, meta.access) == (0x8023, 0x33)
 
+    @pytest.mark.parametrize(
+        ("line", "extras"),
+        [
+            ("$.F 00001900 00008023 00000100 33", {}),
+            ("$.F 00001900 00008023 00000100 33 CRC=1234", {"CRC": "1234"}),
+            (
+                "$.F 00001900 00008023 00000100 33 CRC32=DEADBEEF OPT4=3",
+                {"CRC32": "DEADBEEF", "OPT4": "3"},
+            ),
+            ("$.F 00001900 00008023 00000100 33 CRC= 1234", {"CRC": "1234"}),
+            ('$.F 00001900 00008023 00000100 33 DIRTITLE="MY DISC"', {"DIRTITLE": "MY DISC"}),
+            ('$.F 00001900 00008023 00000100 33 TITLE="50%25 OFF"', {"TITLE": "50% OFF"}),
+            ("$.F 00001900 00008023 00000100 33 KEY=", {"KEY": ""}),
+            ("$.F 00001900 00008023 00000100 33 _RESERVED=1", {"_RESERVED": "1"}),
+            ("$.F 00001900 00008023 CRC=1234", {"CRC": "1234"}),
+            ("$.D DLR OPT=2", {"OPT": "2"}),
+            ("$.F 00001900 00008023 00000100 33 OPT4=1 NEXT $.G OPT4=2", {"OPT4": "1"}),
+        ],
+    )
+    def test_extra_fields_are_carried(self, line, extras):
+        assert _meta(line).extras == extras
+
+    def test_deprecated_crc_spacing_is_only_for_crc(self):
+        # "KEY= value" is KEY with an empty value, then a stray field.
+        assert _meta("$.F 00001900 00008023 00000100 33 OPT4= 3").extras == {"OPT4": ""}
+
+    def test_an_unterminated_quoted_value_ends_the_extras(self):
+        meta = _meta('$.F 00001900 00008023 00000100 33 OPT4=3 TITLE="OOPS')
+        assert meta.extras == {"OPT4": "3"}
+        assert meta.access == 0x33
+
 
 # -- Lines and characters --
 
@@ -258,6 +289,22 @@ class TestLines:
 
 
 class TestWriting:
+    def test_extra_fields_follow_the_access(self):
+        line = format_trad_inf_line(
+            "$.!BOOT", 0, 0, 5, 0x03, extras={"OPT4": "3", "TITLE": "My Disc", "KEY": ""}
+        )
+        assert line.endswith(' 03 OPT4=3 TITLE="My Disc" KEY=')
+
+    def test_extra_fields_round_trip(self):
+        extras = {"OPT": "2", "DIRTITLE": 'A "quoted" 50% title', "CRC32": "DEADBEEF"}
+        line = format_trad_inf_line("$.D", 0, 0, 0, 0x08, extras=extras)
+        assert _meta(line).extras == extras
+
+    @pytest.mark.parametrize("key", ["", "NO SPACE", "A=B", "É"])
+    def test_an_invalid_key_is_refused(self, key):
+        with pytest.raises(ValueError):
+            format_trad_inf_line("$.F", 0, 0, 0, extras={key: "1"})
+
     def test_plain_name_is_unquoted_with_eight_digit_addresses(self):
         line = format_trad_inf_line("$.ELITE", 0xFFFF0E00, 0xFFFF8023, 0x1000, 0x19)
         assert line.split() == ["$.ELITE", "FFFF0E00", "FFFF8023", "00001000", "19"]

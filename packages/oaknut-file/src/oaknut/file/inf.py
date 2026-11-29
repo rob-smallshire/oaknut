@@ -20,6 +20,8 @@ Supports two INF flavours:
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from oaknut.file.access import ACCESS_BYTE_MASK, Access, parse_access
@@ -45,6 +47,10 @@ _LOCK_MARKERS = frozenset({"Locked", "LOCKED", "L"})
 #: Access for a lock marker on a ``TAPE`` line: on cassette, bbcim's lock
 #: is ``*RUN``-only protection, so owner ``E`` without ``R``.
 _TAPE_LOCKED_ACCESS = 0x04
+
+#: An extra info field's key and its ``=`` (Stardot: alphanumerics and ``_``).
+_EXTRA_KEY = re.compile(r"[A-Za-z0-9_]+=")
+_EXTRA_KEY_NAME = re.compile(r"[A-Za-z0-9_]+")
 
 #: The Stardot specification's case-sensitive access letters.
 _SYMBOLIC_BITS = {
@@ -239,9 +245,12 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
     position = 0
     try:
         while not scanner.at_end():
+            field_start = scanner.index
             field = scanner.field()
             if "=" in field or field == "NEXT":
-                break  # extra info fields, or NEXT: nothing further is metadata
+                # Extra info fields, or NEXT: nothing further is metadata.
+                scanner.index = field_start
+                break
             if position == 0:
                 # Load address (syntaxes 1 and 2), or access alone (syntax 3).
                 symbolic = _symbolic_access(field, locked_access)
@@ -277,6 +286,7 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
 
     if load_address is None and access is None:
         return None
+    extras = _parse_extras(scanner)
     if load_address is not None:
         if exec_address is None:
             exec_address = load_address
@@ -289,10 +299,63 @@ def _parse_trad_inf(line: str, encoding: str = INF_ENCODING) -> tuple[str, Acorn
         access=access,
         name=name,
         tape=tape,
+        extras=extras,
     )
     if load_address is not None:
         meta.filetype = meta.infer_filetype()
     return SOURCE_INF_TRAD, meta
+
+
+def _parse_extras(scanner: _Scanner) -> dict[str, str]:
+    """The extra info fields from the scanner's position to ``NEXT`` or the end.
+
+    Each ``KEY=VALUE`` (or ``KEY=``, an empty value) is kept, the value
+    decoded like a name; the deprecated ``CRC= xxxx`` spacing is read for
+    ``CRC`` alone. Fields that are not extra info fields (trailing hex
+    such as dates or accounts) are passed over, and an unterminated quoted
+    value ends the scan.
+    """
+    line = scanner.line
+    extras: dict[str, str] = {}
+    while not scanner.at_end():
+        match = _EXTRA_KEY.match(line, scanner.index)
+        if match is None:
+            if scanner.field() == "NEXT":
+                break  # the rest of the line describes another file
+            continue
+        key = match.group()[:-1]
+        scanner.index = match.end()
+        at = scanner.index
+        if at >= len(line) or line[at] in _SPACES:
+            value = ""
+            following = line[at + 1 :].split(maxsplit=1)
+            if (
+                key == "CRC"
+                and line[at : at + 1] == " "
+                and following
+                and line[at + 1] not in _SPACES
+                and _is_hex(following[0])
+            ):
+                # The deprecated "CRC= xxxx", with exactly one space.
+                scanner.index = at + 1
+                value = scanner.field()
+        else:
+            string_field = scanner.string_field()
+            if string_field is None:
+                break
+            value = string_field[0]
+        extras[key] = value
+    return extras
+
+
+def _format_extras(extras: Mapping[str, str], encoding: str) -> str:
+    """*extras* as `` KEY=VALUE`` fields, each value written like a name."""
+    fields = []
+    for key, value in extras.items():
+        if not _EXTRA_KEY_NAME.fullmatch(key):
+            raise ValueError(f"invalid INF extra info key: {key!r}")
+        fields.append(f"{key}=" if value == "" else f"{key}={_format_name(value, encoding)}")
+    return "".join(f" {field}" for field in fields)
 
 
 def _format_name(name: str, encoding: str) -> str:
@@ -330,6 +393,7 @@ def format_trad_inf_line(
     attr: int | None = None,
     *,
     encoding: str = INF_ENCODING,
+    extras: Mapping[str, str] | None = None,
 ) -> str:
     """Format a traditional INF line, per the Stardot producer rules.
 
@@ -341,7 +405,10 @@ def format_trad_inf_line(
     *encoding* is the name codec of the medium the file comes from: the
     name is written as its bytes in that codec, and the rules above are
     applied to those bytes, as the Stardot specification requires.
-    Returns a string like
+    *extras* are written after the access as extra info fields,
+    ``KEY=VALUE`` in the given order (``KEY=`` for an empty value), each
+    value quoted like a name when it needs to be; a key must be
+    alphanumerics and ``_``. Returns a string like
     ``"HELLO    00001900 00008023 00000100 03"``.
     """
     line = (
@@ -350,6 +417,8 @@ def format_trad_inf_line(
     )
     if attr is not None:
         line += f" {attr & ACCESS_BYTE_MASK:02X}"
+    if extras:
+        line += _format_extras(extras, encoding)
     return line
 
 

@@ -3830,6 +3830,13 @@ def export_cmd(
 
     Each host file and directory takes the datestamp of the object it was
     exported from as its modification time, the datestamp read as UTC.
+
+    With ``inf-trad`` sidecars, each directory also gets an ``.inf``
+    attribute file beside it, carrying its Acorn name, access and (on
+    ADFS) ``DIRTITLE``; ``!BOOT``'s sidecar carries the boot option as
+    ``OPT4``; and exporting a whole disc writes a drive attribute file
+    beside ``HOST_DIR`` (``out.inf`` for ``out``) with the disc's
+    ``TITLE`` and ``OPT``, as Disc Image Manager does.
     """
     from oaknut.file import MetaFormat
     from oaknut.filesystem import Lens, export_host_tree
@@ -3902,6 +3909,14 @@ def import_cmd(
     ``--filetype`` / ``--datestamp`` apply the same type or date to every
     imported file, overriding what a sidecar or filename suffix would set;
     ``--datestamp`` restamps every imported directory too.
+
+    The INF extra info fields ``export`` writes are read back: a
+    directory's attribute file gives its name, access and title, ``OPT4``
+    on ``!BOOT`` sets the boot option, and a drive attribute file beside
+    ``HOST_DIR`` sets the disc title and boot option (``TITLE``, ``OPT``)
+    when importing into the root. A file whose sidecar ``CRC`` or
+    ``CRC32`` does not match its data is imported with a warning, as is a
+    title or boot option the image cannot take.
     """
     from oaknut.file import DEFAULT_IMPORT_META_FORMATS, MetaFormat
     from oaknut.filesystem import Datestamped, Filetyped, import_host_tree

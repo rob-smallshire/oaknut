@@ -171,6 +171,7 @@ def export_with_metadata(
             length=len(data),
             attr=attr,
             encoding=name_encoding,
+            extras=meta.extras,
         )
         write_inf_file(_sidecar_filepath(target_filepath), line)
         return target_filepath
@@ -228,6 +229,53 @@ def export_with_metadata(
         return encoded_filepath
 
     raise ValueError(f"Unsupported MetaFormat: {meta_format!r}")
+
+
+def export_directory_metadata(
+    host_dirpath: Path,
+    meta: AcornMeta,
+    *,
+    filename: str,
+    name_encoding: str = INF_ENCODING,
+) -> Path:
+    """Write a traditional INF attribute file for the host directory *host_dirpath*.
+
+    The attribute file sits beside the directory, named for it with
+    ``.inf`` appended (``Games`` → ``Games.inf``), as the Stardot INF
+    specification arranges ADFS-style trees. It records the Acorn
+    *filename*, *meta*'s access and its extra info fields (such as
+    ``DIRTITLE``); load, exec and length are written as zero, as the
+    specification suggests for a directory. Returns the path written.
+    """
+    sidecar_filepath = _sidecar_filepath(Path(host_dirpath))
+    line = format_trad_inf_line(
+        filename=filename,
+        load_address=0,
+        exec_address=0,
+        length=0,
+        attr=meta.access,
+        encoding=name_encoding,
+        extras=meta.extras,
+    )
+    write_inf_file(sidecar_filepath, line)
+    return sidecar_filepath
+
+
+def import_directory_metadata(
+    host_dirpath: Path, *, name_encoding: str = INF_ENCODING
+) -> AcornMeta | None:
+    """The metadata in the host directory *host_dirpath*'s attribute file, if any.
+
+    Reads the traditional INF beside the directory (``Games.inf`` for
+    ``Games``, found case-insensitively), as written by
+    :func:`export_directory_metadata`. Returns ``None`` when there is no
+    attribute file or it cannot be parsed.
+    """
+    sidecar_filepath = _find_sidecar_filepath(Path(host_dirpath))
+    if sidecar_filepath is None:
+        return None
+    result = read_inf_file(sidecar_filepath, encoding=name_encoding)
+    return None if result is None else result[1]
 
 
 # --- Import ---------------------------------------------------------------

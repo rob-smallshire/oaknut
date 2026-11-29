@@ -188,9 +188,42 @@ with J.G. Harston's choices (`Storing Acorn/BBC metadata on other systems
   line.
 - Six-digit DFS-style addresses such as ``FF0E00`` are widened to
   ``&FFFF0E00``.
+- A lock marker on a line with the old ``TAPE`` prefix means ``*RUN``-only
+  (``&04``, owner ``E`` without ``R``), as bbcim defines it for cassette
+  files.
 - Names may be quoted and percent-encoded (``"MY FILE"``, ``"A%22B"``); the
-  old ``TAPE`` prefix, extra fields such as ``CRC=`` and ``OPT4=``, and
-  ``NEXT`` are recognised.
+  ``TAPE`` prefix and ``NEXT`` are recognised.
+
+Extra info fields (``KEY=VALUE`` after the access) carry what a file's
+own metadata cannot, as Disc Image Manager arranges them:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 30 50
+
+   * - Field
+     - Written on
+     - Meaning
+   * - ``OPT4``
+     - ``!BOOT``'s sidecar
+     - The disc's boot option.
+   * - ``TITLE``, ``OPT``
+     - the drive attribute file, ``out.inf`` beside the export
+       directory ``out``
+     - The disc title and boot option. Written when a whole disc is
+       exported.
+   * - ``DIRTITLE``
+     - a directory's attribute file, ``Games.inf`` beside ``Games``
+     - The directory's title (ADFS). The attribute file also keeps the
+       directory's Acorn name and access.
+   * - ``CRC``, ``CRC32``
+     - (not written)
+     - A CRC16/XMODEM or ZIP-style CRC-32 of the data, checked on import.
+
+``disc import`` and ``disc put`` apply each of these where the image can
+hold it; a title or boot option it cannot take, and a CRC that does not
+match the data, are reported as warnings. Other fields are kept on the
+parsed metadata but have no effect.
 
 ``disc get`` and ``disc export`` write 8-digit addresses and a 2-digit hex
 access byte, and quote and percent-encode any name that needs it. A name

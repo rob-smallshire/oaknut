@@ -53,7 +53,9 @@ from oaknut.file.host_bridge import (
     DEFAULT_IMPORT_META_FORMATS,
     SOURCE_XATTR_ACORN,
     SOURCE_XATTR_PIEB,
+    export_directory_metadata,
     export_with_metadata,
+    import_directory_metadata,
     import_with_metadata,
 )
 from oaknut.file.host_name import acorn_to_host_filename, host_to_acorn_filename
@@ -110,8 +112,10 @@ __all__ = [
     "Stat",
     "decode_text",
     "encode_text",
+    "export_directory_metadata",
     "export_with_metadata",
     "host_datestamp",
+    "import_directory_metadata",
     "import_with_metadata",
     "build_filename_suffix",
     "build_loadexec_filename_suffix",
