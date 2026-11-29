@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import mmap
 from collections.abc import Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
@@ -651,6 +651,12 @@ class DFS:
         """
         return self._closed
 
+    def __enter__(self) -> "DFS":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
     def close(self) -> None:
         """Mark this handle as closed; idempotent.
 
@@ -759,8 +765,13 @@ class DFS:
                 dfs.close()
             return
 
-        with open_image_mmap(filepath, writable=not read_only) as (mm, _writable):
-            dfs = DFS.from_buffer(memoryview(mm), disc_format, side)
+        # The root view is released before the mapping closes, however the
+        # block exits — even if DFS cannot be read from it.
+        with (
+            open_image_mmap(filepath, writable=not read_only) as (mm, _writable),
+            memoryview(mm) as buffer,
+        ):
+            dfs = DFS.from_buffer(buffer, disc_format, side)
             try:
                 yield dfs
             finally:
@@ -986,11 +997,14 @@ class DFS:
         with open(filepath, "wb") as f:
             f.write(b"\x00" * file_size)
 
-        # Reopen read-write with mmap
-        with open(filepath, "r+b") as f:
-            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_WRITE)
-            buffer = memoryview(mm)
-            disc = DiscImage(buffer, specs)
+        # Reopen read-write with mmap. Unwound last-in first-out: the handle
+        # releases its view of the mapping before the mapping is flushed and
+        # closed, and the file after that — however the block exits.
+        with ExitStack() as stack:
+            f = stack.enter_context(open(filepath, "r+b"))
+            mm = stack.enter_context(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_WRITE))
+            stack.callback(mm.flush)
+            disc = stack.enter_context(DiscImage(stack.enter_context(memoryview(mm)), specs))
             catalogue_class = Catalogue._registry[disc_format.catalogue_name]
 
             # Format every surface — a double-sided image carries an
@@ -1007,16 +1021,7 @@ class DFS:
                 )
 
             catalogued = CataloguedSurface(disc.surface(side), catalogue_class)
-            dfs = DFS(catalogued)
-            try:
-                yield dfs
-            finally:
-                # dfs.close() releases the memoryview over mm, so the
-                # mapping can be flushed and then closed cleanly. Without
-                # the close the file stays mapped, locking it on Windows.
-                dfs.close()
-                mm.flush()
-                mm.close()
+            yield stack.enter_context(DFS(catalogued))
 
     # Path API
     @property

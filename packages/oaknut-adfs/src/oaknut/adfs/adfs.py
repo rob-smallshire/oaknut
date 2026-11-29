@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import mmap
 from collections.abc import Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from os import PathLike
@@ -1613,11 +1613,16 @@ def _create_image_file(
     with open(filepath, "wb") as f:
         f.write(b"\x00" * fmt.total_bytes)
 
-    with open(filepath, "r+b") as f:
-        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_WRITE)
-        buffer = memoryview(mm)
-        disc_image = DiscImage(buffer, fmt.surface_specs)
-        unified = UnifiedDisc(disc_image)
+    with ExitStack() as stack:
+        # Unwound last-in first-out: the handle closes (releasing its view
+        # of the mapping) before the mapping is flushed and closed, and the
+        # file after that.
+        f = stack.enter_context(open(filepath, "r+b"))
+        mm = stack.enter_context(mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_WRITE))
+        stack.callback(mm.flush)
+        unified = stack.enter_context(
+            UnifiedDisc(DiscImage(stack.enter_context(memoryview(mm)), fmt.surface_specs))
+        )
 
         if fmt.new_map:
             disc_record = _initialise_new_map_blank(
@@ -1638,14 +1643,9 @@ def _create_image_file(
             _initialise_old_free_space_map(unified, fmt.total_sectors, boot_option)
             _initialise_old_root_directory(unified, title)
 
-            map_data = unified.sector_range(0, 2)
-            fsm = OldFreeSpaceMap(map_data)
+            fsm = OldFreeSpaceMap(unified.sector_range(0, 2))
             adfs = ADFS(unified, OldDirectoryFormat(), fsm, geometry)
-        try:
-            yield adfs
-        finally:
-            adfs.close()
-            mm.flush()
+        yield stack.enter_context(adfs)
 
 
 def _floppy_format_from_extension(ext: str) -> ADFSFormat:
@@ -1846,14 +1846,31 @@ class ADFS:
         return self._closed
 
     def close(self) -> None:
-        """Mark this handle as closed; idempotent.
+        """Close this handle and release the buffer it borrowed; idempotent.
 
-        Normally invoked automatically when the
-        :meth:`from_file` / :meth:`create_file` ``with`` block exits.
+        An AFS partition handle still open over this disc is discarded
+        first — its uncommitted writes are dropped, as they would be had
+        it been abandoned — since it shares the disc being released.
+        Normally invoked automatically when the :meth:`from_file` /
+        :meth:`create_file` ``with`` block exits, or when an ADFS made
+        by :meth:`from_buffer` is used as a context manager.
         """
         if self._closed:
             return
         self._closed = True
+        afs = self._afs_partition_cache
+        self._afs_partition_cache = None
+        try:
+            if afs is not None and not afs.closed:
+                afs.discard()
+        finally:
+            self._d.close()
+
+    def __enter__(self) -> "ADFS":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
 
     def _require_open(self) -> None:
         """Raise :class:`FilesystemClosedError` if this handle is closed."""
@@ -1939,32 +1956,32 @@ class ADFS:
                 geometry = _parse_dsc(dsc_filepath)
                 dat_size = dat_filepath.stat().st_size
                 fmt = _hard_disc_format(geometry, dat_size)
-                with open_image_mmap(dat_filepath, writable=writable) as (mm, _writable):
-                    adfs = ADFS._from_buffer_with_format(memoryview(mm), fmt, geometry)
-                    try:
-                        yield adfs
-                    finally:
-                        adfs.close()
+                with (
+                    open_image_mmap(dat_filepath, writable=writable) as (mm, _writable),
+                    memoryview(mm) as buffer,
+                    ADFS._from_buffer_with_format(buffer, fmt, geometry) as adfs,
+                ):
+                    yield adfs
             else:
                 # New Map hard discs carry their geometry in the disc record, so
                 # no sidecar is needed; content detection handles them.
-                with open_image_mmap(dat_filepath, writable=writable) as (mm, _writable):
-                    adfs = ADFS.from_buffer(memoryview(mm))
-                    try:
-                        yield adfs
-                    finally:
-                        adfs.close()
+                with (
+                    open_image_mmap(dat_filepath, writable=writable) as (mm, _writable),
+                    memoryview(mm) as buffer,
+                    ADFS.from_buffer(buffer) as adfs,
+                ):
+                    yield adfs
         else:
             # The 640K layout is ambiguous; content decides, but where it
             # cannot, the extension breaks the tie — ``.adl`` is the
             # interleaved convention, so any other suffix leans linear.
             prefer_sequential = ext != ".adl"
-            with open_image_mmap(p, writable=writable) as (mm, _writable):
-                adfs = ADFS.from_buffer(memoryview(mm), prefer_sequential=prefer_sequential)
-                try:
-                    yield adfs
-                finally:
-                    adfs.close()
+            with (
+                open_image_mmap(p, writable=writable) as (mm, _writable),
+                memoryview(mm) as buffer,
+                ADFS.from_buffer(buffer, prefer_sequential=prefer_sequential) as adfs,
+            ):
+                yield adfs
 
     @classmethod
     def from_buffer(cls, buffer: memoryview, *, prefer_sequential: bool = False) -> ADFS:

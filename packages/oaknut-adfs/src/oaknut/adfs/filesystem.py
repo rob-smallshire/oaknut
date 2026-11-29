@@ -139,6 +139,16 @@ class _ADFSMount(AcornWildcards):
         # from a .dsc sidecar that the content alone cannot supply.
         self._geometry = geometry
 
+    def close(self) -> None:
+        """Close the disc, releasing its view of the reader's buffer. Idempotent."""
+        self._adfs.close()
+
+    def __enter__(self) -> "_ADFSMount":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
+
     @property
     def access_convention(self):
         """How this disc's access maps to and from the canonical word.
@@ -407,12 +417,20 @@ class ADFS(Filesystem):
         # (Old map), and rejects non-ADFS data, so a clean parse is the
         # recognition signal — no separate signature pre-check that could drift
         # from what the reader actually supports.
-        try:
-            adfs = _ADFSDisc.from_buffer(reader.buffer())
-        except ADFSError as exc:
-            # The reader's own reason for refusing the disc is the user's.
-            return Rejection(self.name, str(exc))
+        # The disc is read through a borrowed view of the reader's buffer,
+        # released as identification finishes: on a writable reader that
+        # view is live onto the mapping, which cannot close while it lives.
+        with reader.buffer() as buffer:
+            try:
+                adfs = _ADFSDisc.from_buffer(buffer)
+            except ADFSError as exc:
+                # The reader's own reason for refusing the disc is the user's.
+                return Rejection(self.name, str(exc))
+            with adfs:
+                return self._identification(adfs, reader)
 
+    def _identification(self, adfs: _ADFSDisc, reader: ImageReader) -> Identification:
+        """What *adfs*, read from *reader*, shows about the disc."""
         if adfs.is_new_map:
             dr = adfs._map.disc_record
             layout = "Big directories" if dr.uses_big_directories else "New directories"

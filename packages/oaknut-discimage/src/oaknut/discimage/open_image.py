@@ -39,7 +39,9 @@ def open_image_mmap(filepath: Path, *, writable: bool = True) -> Iterator[tuple[
 
     Yields:
         ``(mmap, writable)`` — the mmap is sized to the whole file
-        and held open for the duration of the ``with`` block.
+        and held open for the duration of the ``with`` block, then
+        flushed (when writable) and closed. Anything that borrowed a view
+        of it must have released that view by then.
     """
     if writable:
         try:
@@ -52,9 +54,8 @@ def open_image_mmap(filepath: Path, *, writable: bool = True) -> Iterator[tuple[
         f = open(filepath, "rb")
         opened_writable = False
 
-    with f:
-        access = mmap.ACCESS_WRITE if opened_writable else mmap.ACCESS_READ
-        mm = mmap.mmap(f.fileno(), 0, access=access)
+    access = mmap.ACCESS_WRITE if opened_writable else mmap.ACCESS_READ
+    with f, mmap.mmap(f.fileno(), 0, access=access) as mm:
         try:
             yield mm, opened_writable
         finally:
