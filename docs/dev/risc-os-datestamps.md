@@ -84,12 +84,40 @@ user override this when they *know* a disc holds local time — for example a
 RISC OS 2 / Arthur-era disc known to have been written in `Europe/London` —
 shifting the value accordingly. Absent that flag, naive means UTC.
 
-This is the intended model; it is **not yet implemented**, because no current
-filesystem uses a non-floating frame and there is therefore nothing to convert.
-When host-mtime preservation is built, the planned shape is: the `Datestamped`
-capability gains a `datestamp_reference` (FLOATING vs UTC) so each filesystem
-declares its frame; same-frame copies stay passthrough; cross-frame conversion
-lives in the boundary layer and applies the naive-is-UTC default above.
+This is implemented by `oaknut.file.host_datestamp` / `set_host_datestamp`,
+used by the host-boundary layer in `oaknut.filesystem.host` (and by AFS's own
+`import_host_tree`). The capability did not need a `datestamp_reference`:
+every Acorn filesystem is floating and the host is the only absolute frame,
+so the one conversion lives at the host boundary. `--assume-timezone` remains
+future work.
+
+## Preservation across copies
+
+Copies **preserve** datestamps by default, as RISC OS `*Copy` does, and restamp
+only on request (`*Copy`'s `S` option; oaknut's `datestamp=` / `--datestamp`).
+This holds for directories as for files:
+
+- **Image to image** (`oaknut.filesystem.plan_copy`/`apply_copy`, behind
+  `disc cp` and `disc gather`; AFS `merge()`): each object takes its source's
+  datestamp, re-encoded in the destination's own form. An object with none to
+  carry — a DFS file, an 8-bit ADFS directory — is datestamped as new.
+- **Image to host** (`export_host_tree`/`export_host_file`, behind `disc export`
+  and `disc get`): each host file and directory takes its source's datestamp as
+  mtime; a directory's is set after its contents are written. Under the
+  `addresses` lens a Filetyped mount's load/exec are addresses, so no date is
+  read from them.
+- **Host to image** (`import_host_tree`/`import_host_file`, behind `disc import`
+  and `disc put`): a datestamp the metadata encodes wins — but not the zero date
+  a `,xxx` filename suffix implies, which carries only a filetype. Otherwise the
+  host mtime is taken where it costs nothing: always on AFS (its date sits
+  beside the addresses), on RISC OS ADFS only for an object whose metadata gives
+  no real load/exec addresses (the datestamp would displace them), and never on
+  8-bit ADFS, whose load/exec hold addresses by default.
+
+A new directory made outright (`mkdir`) is datestamped with the time of its
+creation on a filesystem that dates directories, as RISC OS and the Level 3
+File Server do; `make_directory(datestamp=...)` fixes it for reproducible
+output.
 
 ## When a load/exec pair *is* a datestamp
 
