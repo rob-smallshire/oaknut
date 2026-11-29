@@ -53,12 +53,26 @@ class ADFSBeyondImageError(ADFSError):
     Raised when a directory or a file's data is read from sectors the
     image does not hold -- typically an image captured or trimmed short of
     the disc its free-space map describes.
+
+    *what* describes the object (``"file data"``); *path*, when the reader
+    knows it, names the object and leads the message (``"$.LIBRARY.view:
+    file data at sector 1642 …"``).
     """
 
-    def __init__(self, what: str, start_sector: int, num_sectors: int, image_sectors: int):
+    def __init__(
+        self,
+        what: str,
+        start_sector: int,
+        num_sectors: int,
+        image_sectors: int,
+        *,
+        path: str | None = None,
+    ):
+        self.what = what
         self.start_sector = start_sector
         self.num_sectors = num_sectors
         self.image_sectors = image_sectors
+        self.path = path
         end_sector = start_sector + num_sectors - 1
         if start_sector >= image_sectors:
             message = (
@@ -70,7 +84,15 @@ class ADFSBeyondImageError(ADFSError):
                 f"{what} (sectors {start_sector}-{end_sector}) runs past the end of "
                 f"the image ({image_sectors} sectors)"
             )
+        if path is not None:
+            message = f"{path}: {message}"
         super().__init__(message)
+
+    def naming(self, path: str) -> "ADFSBeyondImageError":
+        """This error, naming the object at *path*."""
+        return ADFSBeyondImageError(
+            self.what, self.start_sector, self.num_sectors, self.image_sectors, path=path
+        )
 
 
 class ADFSDirectoryError(ADFSError):

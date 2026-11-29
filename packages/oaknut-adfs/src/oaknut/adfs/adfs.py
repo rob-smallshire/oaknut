@@ -862,7 +862,11 @@ class ADFSPath(AcornPath):
         _, entry = self._resolve()
         if entry.is_directory:
             raise ADFSPathError(f"'{self._path}' is a directory, not a file")
-        return self._adfs._read_file_data(entry)
+        try:
+            return self._adfs._read_file_data(entry)
+        except ADFSBeyondImageError as exc:
+            # Only the path knows which file this is; name it.
+            raise exc.naming(self._path) from None
 
     @resolving_io
     def read_basic(self) -> str:

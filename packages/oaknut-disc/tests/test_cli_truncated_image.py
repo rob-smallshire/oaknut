@@ -86,6 +86,13 @@ class TestExport:
         assert sorted(line.split(":")[1].strip() for line in warnings) == sorted(self.UNREACHABLE)
         assert "5 objects could not be exported" in result.output
 
+    def test_names_each_unreachable_object_once(self, exported) -> None:
+        result, _ = exported
+        warnings = [line for line in result.output.splitlines() if line.startswith("warning: ")]
+        for path in self.UNREACHABLE:
+            named = [line for line in warnings if path + ":" in line]
+            assert len(named) == 1 and named[0].count(path) == 1, named
+
     def test_exports_everything_readable(self, exported) -> None:
         _, out_dirpath = exported
         assert (out_dirpath / "ABC" / "INTER").read_bytes().startswith(b"\r")
@@ -104,6 +111,7 @@ def test_cat_of_a_file_past_the_end_is_a_clean_data_error(runner: CliRunner) -> 
     _assert_no_leaked_exception(result)
     assert result.exit_code == ExitCode.DATA_ERR, result.output
     assert "past the end of the image" in result.output
+    assert "$.LIBRARY.view: file data at sector 1642" in result.output
 
 
 class TestRepair:
