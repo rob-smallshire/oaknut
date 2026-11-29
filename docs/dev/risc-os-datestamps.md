@@ -114,10 +114,14 @@ This holds for directories as for files:
   no real load/exec addresses (the datestamp would displace them), and never on
   8-bit ADFS, whose load/exec hold addresses by default.
 
-A new directory made outright (`mkdir`) is datestamped with the time of its
-creation on a filesystem that dates directories, as RISC OS and the Level 3
-File Server do; `make_directory(datestamp=...)` fixes it for reproducible
-output.
+A new object made outright is datestamped with the time of its creation, as
+RISC OS and the Level 3 File Server do: a directory (`mkdir`) on any filesystem
+that dates directories, and an ADFS file written with no load/exec addresses on
+the RISC OS formats (`ADFSPath.write_bytes()` stamps Data `&FFD`, or a replaced
+typed file's own type). `make_directory(datestamp=...)` and
+`write_bytes(datestamp=...)` fix it for reproducible output. Copies and imports
+pass addresses a source does not supply as unknown (`None`), so that new-file
+stamp stands rather than being overwritten with zeros.
 
 ## When a load/exec pair *is* a datestamp
 

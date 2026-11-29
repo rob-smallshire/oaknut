@@ -380,9 +380,12 @@ modification time, the stored value read as UTC with no shift:
   datestamp would displace. AFS keeps its date beside the addresses, so
   it always takes one.
 
-A file imported onto a RISC OS disc with no metadata at all therefore
-becomes a Data (``&FFD``) file dated by its host modification time, as
-RISC OS gives it.
+A file written onto a RISC OS disc with no addresses is stamped as RISC
+OS stamps a file it saves: a Data (``&FFD``) file — or, when it replaces
+a typed file, that file's type — dated now. So a host file imported with
+no metadata becomes a Data file dated by its host modification time, and
+data piped into ``disc put`` a Data file dated now. The 8-bit ADFS
+formats keep zero addresses.
 
 
 DFS host (I/O processor) addresses
