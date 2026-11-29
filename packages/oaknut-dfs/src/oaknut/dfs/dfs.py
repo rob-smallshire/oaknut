@@ -276,11 +276,14 @@ class DFSPath(AcornPath):
             ValueError: If this path is a file, not a directory.
         """
         if not self._path:
-            # Root: yield populated directory letters
+            # Root: yield each populated directory once. DFS matches the
+            # directory character case-insensitively (*DIR t is *DIR T), so
+            # T and t are one directory, listed under the case first stored.
             seen = set()
             for f in self._dfs.files:
-                if f.directory not in seen:
-                    seen.add(f.directory)
+                key = _name_key(f.directory)
+                if key not in seen:
+                    seen.add(key)
                     yield DFSPath(self._dfs, f.directory)
         elif self._is_directory_path():
             dir_letter = _name_key(self._path)
