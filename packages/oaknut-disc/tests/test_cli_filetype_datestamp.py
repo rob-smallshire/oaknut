@@ -575,3 +575,24 @@ class TestHostDatestamps:
         assert got.output.strip() == str(0x1900)  # machine output is decimal
         got = _run(runner, "get-datestamp", "--as", "tsv", f"{image_filepath}:$.Elite")
         assert got.output.strip() == ""  # the host mtime did not displace it
+
+
+class TestNewFilesAreStamped:
+    """A file written with no addresses is stamped as RISC OS stamps a file
+    it saves: Data, dated now. Issue #99."""
+
+    def test_put_from_stdin_onto_riscos_disc(self, runner: CliRunner, tmp_path: Path):
+        image_filepath = tmp_path / "dest.adf"
+        assert _run(runner, "create", str(image_filepath), "--geometry", "e").exit_code == 0
+        result = runner.invoke(cli, ["put", f"{image_filepath}:$.Piped", "-"], input=b"data")
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-filetype", "--as", "display", f"{image_filepath}:$.Piped")
+        assert "Data" in got.output
+        got = _run(runner, "get-datestamp", "--as", "tsv", f"{image_filepath}:$.Piped")
+        assert got.output.strip()
+
+    def test_put_from_stdin_onto_eight_bit_disc(self, runner: CliRunner, adfs_image_filepath: Path):
+        result = runner.invoke(cli, ["put", f"{adfs_image_filepath}:$.Piped", "-"], input=b"x")
+        assert result.exit_code == 0, result.output
+        got = _run(runner, "get-load", "--as", "tsv", f"{adfs_image_filepath}:$.Piped")
+        assert got.output.strip() == "0"

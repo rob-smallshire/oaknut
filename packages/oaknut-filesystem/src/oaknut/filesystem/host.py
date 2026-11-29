@@ -320,11 +320,14 @@ def import_host_file(
             access = destination_access(mount, meta.access, warn=warn)
         if access_override is not None:
             access = destination_access(mount, access or 0, override=access_override, warn=warn)
+        # Addresses the metadata does not give keep what the write
+        # established: plain zeros, or a new-file stamp where the
+        # filesystem stamps files it creates.
         mount.set_acorn_meta(
             target,
             AcornMeta(
-                load_address=meta.load_address or 0,
-                exec_address=meta.exec_address or 0,
+                load_address=meta.load_address,
+                exec_address=meta.exec_address,
                 access=access,
             ),
         )

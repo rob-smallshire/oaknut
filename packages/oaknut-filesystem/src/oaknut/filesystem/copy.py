@@ -72,13 +72,18 @@ class DirectoryCopy:
 
 @dataclass(frozen=True)
 class FileCopy:
-    """A file the copy writes at *dst*, with everything read from *src*."""
+    """A file the copy writes at *dst*, with everything read from *src*.
+
+    A ``None`` address is one the source does not supply — it records no
+    Acorn metadata, or its load/exec hold a filetype rather than addresses —
+    so the destination's own default for a new file stands.
+    """
 
     src: str
     dst: str
     data: bytes
-    load_address: int
-    exec_address: int
+    load_address: int | None
+    exec_address: int | None
     access: int | None
     filetype: int | None
     datestamp: datetime | None
@@ -291,14 +296,15 @@ def _directory_item(src_mount, src_path: str, rel_dst: str) -> DirectoryCopy:
 
 def _file_item(src_mount, src_path: str, rel_dst: str) -> FileCopy:
     """Build a file item, reading data and metadata from the mount."""
-    # Access stays None when the source records none (a ZIP member without
-    # Acorn attributes), so the destination's default for a new file applies.
-    load = exec_addr = 0
+    # Addresses and access stay None when the source records none (a ZIP
+    # member without Acorn attributes), so the destination's default for a
+    # new file applies.
+    load = exec_addr = None
     access = None
     if isinstance(src_mount, AcornMetadata):
         meta = src_mount.acorn_meta(src_path)
-        load = meta.load_address or 0
-        exec_addr = meta.exec_address or 0
+        load = meta.load_address
+        exec_addr = meta.exec_address
         access = int(meta.access) if meta.access is not None else None
     # Read the *logical* filetype/datestamp through the capabilities so a
     # cross-filesystem copy can re-encode them the destination's own way,
@@ -308,7 +314,7 @@ def _file_item(src_mount, src_path: str, rel_dst: str) -> FileCopy:
     filetype = src_mount.filetype(src_path) if isinstance(src_mount, Filetyped) else None
     datestamp = src_mount.datestamp(src_path) if isinstance(src_mount, Datestamped) else None
     if filetype is not None:
-        load = exec_addr = 0
+        load = exec_addr = None
     return FileCopy(
         src=src_path,
         dst=rel_dst,

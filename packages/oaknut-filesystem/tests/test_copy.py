@@ -211,3 +211,47 @@ class TestPlan:
         ):
             with pytest.raises(CopyError):
                 plan_copy(src, "$.Nothing", dst, "$.Nothing")
+
+
+class _TypedUndatedSource:
+    """A one-file source with a filetype but no datestamp (like a ZIP member
+    named with a ``,xxx`` suffix)."""
+
+    def path_root(self) -> str:
+        return ""
+
+    def join(self, parent: str, leaf: str) -> str:
+        return f"{parent}.{leaf}" if parent else leaf
+
+    def exists(self, path: str) -> bool:
+        return path == "Prog"
+
+    def stat(self, path: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(name="Prog", is_dir=False)
+
+    def read_bytes(self, path: str) -> bytes:
+        return b"\r\x00\x0a"
+
+    def filetype(self, path: str) -> int:
+        return 0xFFB
+
+    def set_filetype(self, path: str, filetype: int) -> None:
+        raise NotImplementedError
+
+
+class TestTypedUndatedSource:
+    def test_copy_keeps_type_and_is_dated_as_new(self, tmp_path):
+        from oaknut.filesystem import Filetyped
+
+        source = _TypedUndatedSource()
+        assert isinstance(source, Filetyped)
+        dest_filepath = _blank_e(tmp_path)
+        before = datetime.now().replace(microsecond=0)
+        with _adfs_mount(dest_filepath, writable=True) as dst:
+            plan = plan_copy(source, "Prog", dst, "$.Prog")
+            apply_copy(plan, dst)
+            assert dst.filetype("$.Prog") == 0xFFB
+            # Dated as new — not the 1900 epoch a bare filetype would imply.
+            assert dst.datestamp("$.Prog") >= before

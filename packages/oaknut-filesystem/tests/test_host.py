@@ -201,3 +201,15 @@ class TestRoundTrip:
             import_host_tree(mount, "$", out_dirpath)
             assert mount.datestamp("$.Games") == _DIR_WHEN
             assert mount.datestamp("$.Games.Elite") == _FILE_WHEN
+
+
+class TestImportWithoutAddresses:
+    def test_data_with_no_metadata_is_stamped_as_new(self, tmp_path):
+        from oaknut.file import AcornMeta
+        from oaknut.filesystem import import_host_file
+
+        image_filepath = _blank(tmp_path)
+        with _adfs_mount(image_filepath, writable=True) as mount:
+            import_host_file(mount, "$.Piped", b"data", AcornMeta())  # e.g. stdin
+            assert mount.filetype("$.Piped") == 0xFFD
+            assert mount.datestamp("$.Piped") is not None

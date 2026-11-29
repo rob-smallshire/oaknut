@@ -1919,8 +1919,9 @@ def put(
 
     When ``HOST_PATH`` is ``-``, or is omitted while stdin is piped,
     the raw bytes are read from stdin with no metadata-sidecar lookup;
-    supply ``--load`` / ``--exec`` to set the addresses, otherwise they
-    default to ``0``, as for a host file with no sidecar. This lets
+    supply ``--load`` / ``--exec`` to set the addresses. Otherwise the
+    file gets what the filesystem gives a new file — a Data (&FFD) type
+    dated now on a RISC OS ADFS disc, zero addresses elsewhere. This lets
     ``... | disc put img:$.F`` work without a trailing ``-``; omitting
     ``HOST_PATH`` at an interactive terminal,
     with nothing to read, is an error. Otherwise ``HOST_PATH`` names
