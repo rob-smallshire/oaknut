@@ -120,8 +120,14 @@ _D_MAP_ROOT_SECTOR = 4
 _D_SECTOR_SIZE = 1024  # D format's physical sector size (S/M/L use 256)
 _OLD_DIR_SECTORS = 5  # Old directory occupies 5 sectors
 _OLD_FSM_SECTORS = 2  # Old free space map occupies sectors 0-1
-# RISC OS stamps a new directory with the Data type alongside its datestamp,
-# and it is the type of a file saved with none named.
+# RISC OS stamps a new directory with the Data type and the time of creation,
+# and a file created with no type named likewise. FileCore stores whatever
+# load/exec it is handed; FileSwitch supplies the stamp: OS_File 8 ("If
+# creating dir, then create as data stamped now", s/OSFile) and *Copy's
+# directory creation (s/FSUtils) both pass FileType_Data through SReadTime
+# (s/FSCommon), and FileCore's own OPENOUT create stamps a new file the same
+# way (ReadTimeDate, FileCore s/FileCore30). ROOL sources: FileSwitch 4bf6d5e,
+# FileCore 47b5c8c; also observed on Arthur and RISC OS 3.10 discs.
 _DATA_FILETYPE = 0xFFD
 
 

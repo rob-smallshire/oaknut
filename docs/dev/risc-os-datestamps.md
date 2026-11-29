@@ -115,8 +115,29 @@ This holds for directories as for files:
   8-bit ADFS, whose load/exec hold addresses by default.
 
 A new object made outright is datestamped with the time of its creation, as
-RISC OS and the Level 3 File Server do: a directory (`mkdir`) on any filesystem
-that dates directories, and an ADFS file written with no load/exec addresses on
+RISC OS and the Level 3 File Server do. On RISC OS the stamp comes from
+FileSwitch, not FileCore — FileCore stores whatever load/exec it is handed
+(`MyOsFile` passes the caller's R2/R3 straight to `MakeDirEntry`):
+
+- **Directories** — `OS_File 8` (and so `*CDir`) creates "as data stamped
+  now": FileSwitch `s/OSFile`, `DeleteCreateFileOp`, loads `FileType_Data`
+  into R2 and calls `SReadTime` (`s/FSCommon`), which builds the
+  `&FFFtttdd` load and low-word exec from the real-time clock. `*Copy`
+  creates destination directories the same way (`s/FSUtils`,
+  `CopyDirectory`: "Create directories with type=Data … Stamped now").
+- **Files created by opening** — `OSFind` create-for-update reaching FileCore
+  stamps the new file Data + now (`ReadTimeDate`, FileCore `s/FileCore30`,
+  called from `MyOpenFile` in `s/FileCore70`).
+
+Sources: RISC OS Open's FileSwitch (`4bf6d5e`, 2025-12-12) and FileCore
+(`47b5c8c`, 2026-01-07); the code is unchanged back to the 1996 RISC OS 3.60
+import. The corpus agrees: all 75 directories on the Arthur and RISC OS 3.10
+discs in `tests/data/images/adfs-riscos/` carry `&FFFFFDxx`. Note that RISC OS
+*reports* a directory's type as `&1000` (`&2000` for an application); that is
+derived, not the stored `&FFD`.
+
+oaknut does the same for a directory (`mkdir`) on any filesystem
+that dates directories, and for an ADFS file written with no load/exec addresses on
 the RISC OS formats (`ADFSPath.write_bytes()` stamps Data `&FFD`, or a replaced
 typed file's own type). `make_directory(datestamp=...)` and
 `write_bytes(datestamp=...)` fix it for reproducible output. Copies and imports
