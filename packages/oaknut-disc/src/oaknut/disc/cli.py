@@ -1658,14 +1658,15 @@ def get(
     attributes; ``filename-riscos``/``filename-loadexec`` encode it into
     the host filename; ``none`` drops it entirely. See
     :doc:`/cli/conventions/metadata` for the full mapping and
-    trade-offs.
+    trade-offs. The host file's modification time is set from the file's
+    datestamp, read as UTC.
 
     Under ``filename-riscos``, ``--metadata-lens`` decides whether a
     load address carrying the RISC OS filetype marker is written as a
     ``,xxx`` filetype (the ``type-date`` reading) or as ``,load-exec``.
     """
-    from oaknut.file import AcornMeta, MetaFormat, export_with_metadata
-    from oaknut.filesystem import AcornMetadata, Lens
+    from oaknut.file import MetaFormat
+    from oaknut.filesystem import Lens, export_host_file
 
     _outer_filepath, path = parse_compound_path(compound_path)
     if not path:
@@ -1682,18 +1683,10 @@ def get(
     if entry.is_dir:
         raise FSError(f"'{target}' is a directory", exit_code=ExitCode.OS_FILE)
 
-    data = mount.read_bytes(target)
-
     # Stdout mode.
     if host_path is not None and str(host_path) == "-":
-        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.write(mount.read_bytes(target))
         return
-
-    # Acorn metadata travels with the data when the filesystem carries it.
-    if isinstance(mount, AcornMetadata):
-        meta = mount.acorn_meta(target)
-    else:
-        meta = AcornMeta(load_address=None, exec_address=None, access=0)
 
     if host_path is None:
         host_path = Path(entry.name)
@@ -1704,14 +1697,12 @@ def get(
     else:
         resolved_meta_format = MetaFormat(meta_format)
 
-    export_with_metadata(
-        data,
+    export_host_file(
+        mount,
+        target,
         host_path,
-        meta,
         meta_format=resolved_meta_format,
         owner=owner,
-        filename=entry.name,
-        name_encoding=_name_encoding(mount),
         typed_metadata=_resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE,
     )
 
@@ -1803,28 +1794,24 @@ def _put_target(
     return inner_path
 
 
-def _apply_typestamp(mount, filesystem_name: str, target: str, filetype, when) -> None:
-    """Apply parsed filetype / datestamp overrides to a written file.
+def _check_typestamp(mount, filesystem_name: str, filetype, when) -> None:
+    """Refuse a filetype or datestamp override the filesystem cannot hold.
 
-    Raises a clean :class:`FSError` when the filesystem lacks the
-    matching capability, so an override on (say) DFS fails informatively.
+    Checked before anything is written, so an override on (say) DFS fails
+    informatively and leaves the image untouched.
     """
     from oaknut.filesystem import Datestamped, Filetyped
 
-    if filetype is not None:
-        if not isinstance(mount, Filetyped):
-            raise FSError(
-                f"{filesystem_name} files carry no filetype",
-                exit_code=ExitCode.OS_FILE,
-            )
-        mount.set_filetype(target, filetype)
-    if when is not None:
-        if not isinstance(mount, Datestamped):
-            raise FSError(
-                f"{filesystem_name} files carry no datestamp",
-                exit_code=ExitCode.OS_FILE,
-            )
-        mount.set_datestamp(target, when)
+    if filetype is not None and not isinstance(mount, Filetyped):
+        raise FSError(
+            f"{filesystem_name} files carry no filetype",
+            exit_code=ExitCode.OS_FILE,
+        )
+    if when is not None and not isinstance(mount, Datestamped):
+        raise FSError(
+            f"{filesystem_name} files carry no datestamp",
+            exit_code=ExitCode.OS_FILE,
+        )
 
 
 def _is_locked(mount, path: str) -> bool:
@@ -1952,7 +1939,7 @@ def put(
     full mapping and trade-offs.
     """
     from oaknut.file import AcornMeta, parse_address
-    from oaknut.filesystem import AcornMetadata
+    from oaknut.filesystem import import_host_file
 
     access_override = _access_override(access_spec)
     _outer_filepath, path = parse_compound_path(compound_path)
@@ -1966,10 +1953,8 @@ def put(
         raise click.UsageError("--filetype/--datestamp cannot be combined with --load/--exec")
     filetype_number, when = _parse_typestamp_options(filetype, datestamp)
     host_path = Path(host_path) if host_path is not None else None
-
-    # With no --load/--exec, addresses default to 0, the same whether the
-    # data comes from stdin or a host file without a sidecar.
-    _DEFAULT_ADDR = 0
+    explicit_load = parse_address(load_address) if load_address else None
+    explicit_exec = parse_address(exec_address) if exec_address else None
 
     # Read data. An explicit "-" always means stdin; omitting HOST_PATH
     # reads stdin too when it is piped, so `... | disc put img:$.F` works
@@ -1981,13 +1966,12 @@ def put(
     # Candidate leaf names for a directory destination, lowest priority last:
     # the sidecar's Acorn name (a host filename may have transliterated it),
     # then the host filename (with any filename-encoded suffix stripped).
-    sidecar_name: str | None = None
-    sidecar_access: int | None = None
+    # With no metadata source and no --load/--exec, addresses default to 0,
+    # the same whether the data comes from stdin or a bare host file.
+    meta = AcornMeta()
     host_leaf: str | None = None
     if read_stdin:
         data = sys.stdin.buffer.read()
-        resolved_load = parse_address(load_address) if load_address else _DEFAULT_ADDR
-        resolved_exec = parse_address(exec_address) if exec_address else _DEFAULT_ADDR
     elif host_path is None:
         raise click.ClickException("HOST_PATH is required (or use - for stdin)")
 
@@ -2014,20 +1998,12 @@ def put(
                 name_encoding=_name_encoding(mount),
             )
             data = host_path.read_bytes()
-            resolved_load = (
-                parse_address(load_address) if load_address else (meta.load_address or 0)
-            )
-            resolved_exec = (
-                parse_address(exec_address) if exec_address else (meta.exec_address or 0)
-            )
-            sidecar_name = meta.name
-            sidecar_access = meta.access
             host_leaf = host_path.name.split(",", 1)[0]
         target = _put_target(
             mount,
             resolved.path,
             name_option=name_option,
-            sidecar_name=sidecar_name,
+            sidecar_name=meta.name,
             host_leaf=host_leaf,
         )
         # A locked destination is replaced only when forced, as with cp -f.
@@ -2039,26 +2015,20 @@ def put(
                     f"'{target}' is locked; use -f to replace it",
                     exit_code=ExitCode.NO_PERM,
                 )
-        # The generic write carries no addresses; set them after, when the
-        # filesystem records Acorn metadata (DFS/ADFS/AFS). The access is the
-        # sidecar's when it gives one, else what the write established (the
-        # default for a new file, the old access for a replaced one).
-        mount.write_bytes(target, data)
-        if isinstance(mount, AcornMetadata):
-            access = mount.acorn_meta(target).access
-            if sidecar_access is not None:
-                access = _destination_access(mount, sidecar_access)
-            if access_override is not None:
-                access = _destination_access(mount, access or 0, override=access_override)
-            mount.set_acorn_meta(
-                target,
-                AcornMeta(
-                    load_address=resolved_load,
-                    exec_address=resolved_exec,
-                    access=access,
-                ),
-            )
-        _apply_typestamp(mount, resolved.filesystem, target, filetype_number, when)
+        _check_typestamp(mount, resolved.filesystem, filetype_number, when)
+        import_host_file(
+            mount,
+            target,
+            data,
+            meta,
+            host_filepath=None if read_stdin else host_path,
+            load_address=explicit_load,
+            exec_address=explicit_exec,
+            access_override=access_override,
+            filetype=filetype_number,
+            datestamp=when,
+            warn=_print_access_warning,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -3791,9 +3761,14 @@ def export_cmd(
     Under ``filename-riscos``, ``--metadata-lens`` decides whether load
     addresses carrying the RISC OS filetype marker are written as
     ``,xxx`` filetypes (the ``type-date`` reading) or as ``,load-exec``.
+
+    Each host file and directory takes the datestamp of the object it was
+    exported from as its modification time, the datestamp read as UTC.
     """
     from oaknut.file import MetaFormat
-    from oaknut.filesystem import Lens
+    from oaknut.filesystem import Lens, export_host_tree
+
+    from .console import print_warning
 
     resolved_meta_format: MetaFormat | None
     if meta_format == "none":
@@ -3808,78 +3783,20 @@ def export_cmd(
     )
     mount = resolved.mount
     typed_metadata = _resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE
-    unexported = _export_recursive(
-        mount, mount.path_root(), host_dir, resolved_meta_format, owner, verbose, typed_metadata
+    unexported = export_host_tree(
+        mount,
+        mount.path_root(),
+        host_dir,
+        meta_format=resolved_meta_format,
+        owner=owner,
+        typed_metadata=typed_metadata,
+        warn=lambda message: print_warning(f"warning: {message}"),
+        on_exported=(lambda name: click.echo(name, err=True)) if verbose else None,
     )
     if unexported:
         plural = "" if unexported == 1 else "s"
         click.echo(f"{unexported} object{plural} could not be exported", err=True)
         raise SystemExit(int(ExitCode.DATA_ERR))
-
-
-def _export_recursive(
-    mount,
-    path: str,
-    host_dir: Path,
-    meta_format,
-    owner: int,
-    verbose: bool,
-    typed_metadata: bool,
-) -> int:
-    """Recursively export files under *path* in *mount* to the host directory.
-
-    The host directory is made only once *path* has been listed, so a
-    directory that cannot be read leaves nothing behind. Returns the number
-    of objects that could not be read, each warned about and skipped.
-    """
-    from oaknut.file import AcornMeta, FSError, export_with_metadata
-    from oaknut.filesystem import AcornMetadata
-
-    from .console import print_warning
-
-    try:
-        children = list(mount.iter_entries(path))
-    except FSError as exc:
-        print_warning(f"warning: {path}: {exc}")
-        return 1
-    host_dir.mkdir(exist_ok=True)
-
-    unexported = 0
-    for child in children:
-        if child.is_dir:
-            unexported += _export_recursive(
-                mount,
-                child.path,
-                host_dir / child.name,
-                meta_format,
-                owner,
-                verbose,
-                typed_metadata,
-            )
-        else:
-            try:
-                data = mount.read_bytes(child.path)
-            except FSError as exc:
-                print_warning(f"warning: {child.path}: {exc}")
-                unexported += 1
-                continue
-            if isinstance(mount, AcornMetadata):
-                meta = mount.acorn_meta(child.path)
-            else:
-                meta = AcornMeta(load_address=None, exec_address=None, access=0)
-            export_with_metadata(
-                data,
-                host_dir / child.name,
-                meta,
-                meta_format=meta_format,
-                owner=owner,
-                filename=child.name,
-                name_encoding=_name_encoding(mount),
-                typed_metadata=typed_metadata,
-            )
-            if verbose:
-                click.echo(child.name, err=True)
-    return unexported
 
 
 @cli.command(name="import")
@@ -3906,11 +3823,17 @@ def import_cmd(
 ) -> None:
     """Bulk-import a host directory into the image.
 
+    Each file and directory keeps its datestamp: one its metadata encodes,
+    else its host modification time (read as UTC) where the image can hold
+    it without losing anything — not on 8-bit ADFS, and on ADFS not for a
+    file whose metadata gives real load/exec addresses.
+
     ``--filetype`` / ``--datestamp`` apply the same type or date to every
-    imported file, overriding what a sidecar or filename suffix would set.
+    imported file, overriding what a sidecar or filename suffix would set;
+    ``--datestamp`` restamps every imported directory too.
     """
     from oaknut.file import DEFAULT_IMPORT_META_FORMATS, MetaFormat
-    from oaknut.filesystem import Datestamped, Filetyped
+    from oaknut.filesystem import Datestamped, Filetyped, import_host_tree
 
     if meta_format is not None and meta_format != "none":
         meta_formats = (MetaFormat(meta_format),)
@@ -3933,93 +3856,16 @@ def import_cmd(
                 f"{resolved.filesystem} files carry no datestamp",
                 exit_code=ExitCode.OS_FILE,
             )
-        _import_host_dir(
+        import_host_tree(
             mount,
             mount.path_root(),
             host_dir,
-            meta_formats,
-            verbose,
-            resolved.filesystem,
-            filetype_number,
-            when,
+            meta_formats=meta_formats,
+            filetype=filetype_number,
+            datestamp=when,
+            warn=_print_access_warning,
+            on_imported=(lambda name: click.echo(name, err=True)) if verbose else None,
         )
-
-
-def _import_host_dir(
-    mount,
-    parent_path: str,
-    host_dir: Path,
-    meta_formats,
-    verbose,
-    filesystem_name: str,
-    filetype,
-    when,
-) -> None:
-    """Recursively import a host directory into *mount* under *parent_path*."""
-    from oaknut.file import AcornMeta, import_with_metadata
-    from oaknut.filesystem import AcornMetadata, HierarchicalDirectories
-
-    flat = not isinstance(mount, HierarchicalDirectories)
-    for entry in sorted(host_dir.iterdir()):
-        if entry.name.startswith("."):
-            continue  # Skip hidden files and INF sidecars.
-        if entry.suffix.lower() == ".inf":
-            continue  # Skip INF sidecar files.
-        if entry.is_file():
-            _clean, _label, meta = import_with_metadata(
-                entry, meta_formats=meta_formats, name_encoding=_name_encoding(mount)
-            )
-            # Prefer the Acorn name the metadata source carries (an INF
-            # filename field, or a filename-encoded name) — it recovers a
-            # name the host filename may have transliterated — falling back
-            # to the host filename with any encoded suffix stripped.
-            host_leaf = entry.name.split(",", 1)[0]
-            sidecar_leaf = meta.name.rsplit(".", 1)[-1] if meta.name else None
-            leaf = sidecar_leaf or host_leaf
-            target = mount.join(parent_path, leaf)
-            mount.write_bytes(target, entry.read_bytes())
-            if isinstance(mount, AcornMetadata):
-                mount.set_acorn_meta(
-                    target,
-                    AcornMeta(
-                        load_address=meta.load_address or 0,
-                        exec_address=meta.exec_address or 0,
-                        # No metadata source leaves the default for a new file.
-                        access=None
-                        if meta.access is None
-                        else _destination_access(mount, meta.access),
-                    ),
-                )
-            _apply_typestamp(mount, filesystem_name, target, filetype, when)
-            if verbose:
-                click.echo(leaf, err=True)
-        elif entry.is_dir():
-            if flat:
-                # A flat catalogue (DFS) imports files from subdirectories
-                # directly into the same directory.
-                _import_host_dir(
-                    mount,
-                    parent_path,
-                    entry,
-                    meta_formats,
-                    verbose,
-                    filesystem_name,
-                    filetype,
-                    when,
-                )
-            else:
-                sub = mount.join(parent_path, entry.name)
-                mount.make_directory(sub, exist_ok=True)
-                _import_host_dir(
-                    mount,
-                    sub,
-                    entry,
-                    meta_formats,
-                    verbose,
-                    filesystem_name,
-                    filetype,
-                    when,
-                )
 
 
 # ---------------------------------------------------------------------------
