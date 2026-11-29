@@ -160,8 +160,7 @@ class TestRoundTrip:
 
 
 class TestImport:
-    def test_a_destination_that_cannot_take_the_boot_option_warns(self, tmp_path):
-        # The ADFS library cannot yet set a New Map disc's boot option.
+    def test_opt4_sets_a_new_map_disc_boot_option(self, tmp_path):
         from oaknut.adfs import ADFS_E
 
         dest_filepath = tmp_path / "dest.adf"
@@ -171,8 +170,9 @@ class TestImport:
         with _mount("adfs", dest_filepath, writable=True) as mount:
             meta = AcornMeta(load_address=0, exec_address=0, access=0x03, extras={"OPT4": "2"})
             import_host_file(mount, "$.!BOOT", b"x", meta, warn=warnings.append)
-            assert mount.exists("$.!BOOT")
-        assert len(warnings) == 1
+        with _mount("adfs", dest_filepath) as mount:
+            assert mount.boot_option == BootOption.RUN
+        assert warnings == []
 
     def test_opt4_on_a_put_boot_file_sets_the_boot_option(self, tmp_path):
         dest_filepath = _dfs_image(tmp_path, "dest.ssd", boot=BootOption.OFF)
