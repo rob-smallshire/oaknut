@@ -498,7 +498,8 @@ class AFSPath(AcornPath):
                 still raises. Default ``False``.
             access: Optional :class:`AFSAccess` for the new directory;
                 defaults to ``D/``.
-            date: Optional :class:`AfsDate`; defaults to today.
+            date: Optional :class:`AfsDate`; defaults to today. Missing
+                ancestors created by ``parents`` share it.
 
         Raises:
             AFSPathError: If the path is the root, or already exists
@@ -521,7 +522,7 @@ class AFSPath(AcornPath):
         if parents:
             parent = self.parent
             if not parent.is_root() and not parent.exists():
-                parent.mkdir(parents=True, exist_ok=True)
+                parent.mkdir(parents=True, exist_ok=True, date=date)
 
         if self.exists():
             if self.is_dir():
