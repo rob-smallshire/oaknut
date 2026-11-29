@@ -265,7 +265,7 @@ def _export_directory(
     try:
         children = list(mount.iter_entries(path))
     except FSError as exc:
-        _warn(warn, f"{path}: {exc}")
+        _warn(warn, _naming(path, exc))
         return 1
     # Made only once the directory has been listed, so one that cannot be
     # read leaves nothing behind.
@@ -309,7 +309,7 @@ def _export_directory(
                 typed_metadata=typed_metadata,
             )
         except FSError as exc:
-            _warn(warn, f"{child.path}: {exc}")
+            _warn(warn, _naming(child.path, exc))
             unexported += 1
             continue
         if on_exported is not None:
@@ -628,6 +628,12 @@ def _check_typestamp(mount, filetype, datestamp) -> None:
         raise FSError("this filesystem's files carry no filetype", exit_code=ExitCode.OS_FILE)
     if datestamp is not None and not isinstance(mount, Datestamped):
         raise FSError("this filesystem's files carry no datestamp", exit_code=ExitCode.OS_FILE)
+
+
+def _naming(path: str, exc: Exception) -> str:
+    """*exc*'s message, led by *path* unless it already names it."""
+    message = str(exc)
+    return message if message.startswith(f"{path}: ") else f"{path}: {message}"
 
 
 def _warn(warn, message: str) -> None:

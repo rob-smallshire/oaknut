@@ -79,6 +79,15 @@ class TestReadingPastTheEnd:
             with pytest.raises(ADFSBeyondImageError):
                 list(adfs.path("$.WIMPS.P").iterdir())
 
+    @pytest.mark.parametrize("path", ["$.LIBRARY.view", "$.WIMPS.Index1"])
+    def test_the_error_names_the_file(self, path):
+        # A single-file read knows the path, so the error leads with it (#92).
+        with ADFS.from_file(_WELCOME, read_only=True) as adfs:
+            with pytest.raises(ADFSBeyondImageError) as excinfo:
+                adfs.path(path).read_bytes()
+        assert str(excinfo.value).startswith(f"{path}: file data ")
+        assert excinfo.value.path == path
+
     def test_the_error_is_an_adfs_error(self):
         assert issubclass(ADFSBeyondImageError, ADFSError)
 
