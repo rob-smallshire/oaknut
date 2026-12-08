@@ -76,6 +76,27 @@ def parse_sparkfs_extra(extra: bytes) -> AcornMeta | None:
     return None
 
 
+def build_sparkfs_extra(meta: AcornMeta) -> bytes:
+    """Build the SparkFS/ARC0 extra field carrying *meta*, header included.
+
+    The inverse of :func:`parse_sparkfs_extra`, laid out as RISC OS's own
+    Info-ZIP and SparkFS write it — the same bytes in the local header and
+    the central directory. A field *meta* does not supply is written as
+    zero, and the access byte fills the low eight bits of the attributes
+    word.
+    """
+    return struct.pack(
+        "<HH4sIIII",
+        SPARKFS_HEADER_ID,
+        SPARKFS_DATA_LENGTH,
+        SPARKFS_SIGNATURE,
+        (meta.load_address or 0) & 0xFFFFFFFF,
+        (meta.exec_address or 0) & 0xFFFFFFFF,
+        (meta.access or 0) & 0xFF,
+        0,
+    )
+
+
 def build_inf_index(
     zf: zipfile.ZipFile,
 ) -> tuple[dict[str, tuple[str, AcornMeta]], set[str]]:
