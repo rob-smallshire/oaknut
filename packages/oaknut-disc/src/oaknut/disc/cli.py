@@ -3723,7 +3723,10 @@ def create(
         geometry = grammar.parse(geometry_spec)
     else:
         geometry = filesystem.default_geometry(suffix)
-    if geometry is None:
+    # A filesystem with no geometry grammar at all (an archive) has no
+    # geometry to ask for.
+    has_geometry = bool(grammar.presets or grammar.kinds)
+    if geometry is None and has_geometry:
         presets = ", ".join(grammar.preset_names())
         hint = f"presets: {presets}; " if presets else ""
         raise click.ClickException(

@@ -74,37 +74,121 @@ class TestRiscOsPathView:
         assert result.output == "hello"
 
 
-class TestReadOnlyRefusal:
-    """Mutating commands refuse cleanly — a clear message and a non-zero,
-    "not permitted" exit code, never a traceback."""
+def _run(runner: CliRunner, *args, input=None):
+    result = runner.invoke(cli, [str(arg) for arg in args], input=input)
+    assert result.exit_code == 0, result.output
+    return result
 
-    def _refuses(self, result) -> None:
+
+def _bbc_disc(runner: CliRunner, tmp_path, name: str, files: dict[str, tuple[int, int]]):
+    """A DFS image holding *files*: inner path -> (load, exec)."""
+    image_filepath = tmp_path / name
+    _run(runner, "create", image_filepath)
+    for inner_path, (load_address, exec_address) in files.items():
+        _run(
+            runner,
+            "put",
+            f"{image_filepath}:{inner_path}",
+            "-",
+            "--load",
+            hex(load_address),
+            "--exec",
+            hex(exec_address),
+            input=inner_path,
+        )
+    return image_filepath
+
+
+def _sparkfs(archive_filepath, member: str) -> tuple[int, int, int]:
+    from oaknut.zip import parse_sparkfs_extra
+
+    with zipfile.ZipFile(archive_filepath) as archive:
+        meta = parse_sparkfs_extra(archive.getinfo(member).extra)
+    return meta.load_address, meta.exec_address, meta.access
+
+
+class TestWriteZip:
+    """A ZIP is a writable destination: each command saves a RISC OS archive."""
+
+    def test_create_makes_an_empty_archive(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "new.zip"
+        _run(runner, "create", archive_filepath)
+        with zipfile.ZipFile(archive_filepath) as archive:
+            assert archive.namelist() == []
+
+    def test_create_refuses_a_title(self, runner: CliRunner, tmp_path):
+        result = runner.invoke(cli, ["create", str(tmp_path / "new.zip"), "--title", "X"])
         assert result.exit_code != 0
-        assert "read-only" in result.output.lower()
-        # A clean refusal, not a crash: no traceback leaked through.
         assert "Traceback" not in result.output
 
-    def test_put_refused(self, runner: CliRunner, tmp_path):
-        host = tmp_path / "h.txt"
-        host.write_text("data")
-        result = runner.invoke(cli, ["put", f"{_filetype_zip(tmp_path)}:New", str(host)])
-        self._refuses(result)
+    def test_put_into_an_existing_archive(self, runner: CliRunner, tmp_path):
+        archive_filepath = _filetype_zip(tmp_path)
+        _run(
+            runner,
+            "put",
+            f"{archive_filepath}:$.Docs.New",
+            "-",
+            "--load",
+            "0x1900",
+            "--exec",
+            "0x8023",
+            input="new",
+        )
+        assert _sparkfs(archive_filepath, "Docs/New")[:2] == (0x1900, 0x8023)
+        # The members already there survive.
+        assert _run(runner, "cat", f"{archive_filepath}:Sprites").output == "sprite data"
 
-    def test_rm_refused(self, runner: CliRunner, tmp_path):
-        result = runner.invoke(cli, ["rm", f"{_filetype_zip(tmp_path)}:Sprites"])
-        self._refuses(result)
+    def test_cp_from_dfs_keeps_bbc_addresses(self, runner: CliRunner, tmp_path):
+        disc_filepath = _bbc_disc(
+            runner,
+            tmp_path,
+            "elite.ssd",
+            {"$.ELITE": (0xFFFF1900, 0xFFFF8023), "B.LOADER": (0x0E00, 0x0E00)},
+        )
+        archive_filepath = tmp_path / "games.zip"
+        _run(runner, "create", archive_filepath)
+        _run(runner, "cp", "-r", f"{disc_filepath}:", f"{archive_filepath}:$.Elite.")
+        assert _sparkfs(archive_filepath, "Elite/ELITE")[:2] == (0xFFFF1900, 0xFFFF8023)
+        assert _sparkfs(archive_filepath, "Elite/B/LOADER")[:2] == (0x0E00, 0x0E00)
 
-    def test_mv_refused(self, runner: CliRunner, tmp_path):
-        z = _filetype_zip(tmp_path)
-        result = runner.invoke(cli, ["mv", f"{z}:Sprites", f"{z}:Other"])
-        self._refuses(result)
+    def test_gather_collects_each_image_into_its_own_directory(self, runner: CliRunner, tmp_path):
+        first = _bbc_disc(runner, tmp_path, "one.ssd", {"$.A": (0x1900, 0x1900)})
+        second = _bbc_disc(runner, tmp_path, "two.ssd", {"$.B": (0x2000, 0x2000)})
+        archive_filepath = tmp_path / "shelf.zip"
+        _run(runner, "create", archive_filepath)
+        _run(runner, "gather", archive_filepath, first, second)
+        with zipfile.ZipFile(archive_filepath) as archive:
+            assert {"one/A", "two/B"} <= set(archive.namelist())
+        assert _sparkfs(archive_filepath, "two/B")[:2] == (0x2000, 0x2000)
 
-    def test_set_load_refused(self, runner: CliRunner, tmp_path):
-        result = runner.invoke(cli, ["set-load", f"{_filetype_zip(tmp_path)}:Sprites", "0x8000"])
-        self._refuses(result)
+    def test_mkdir_mv_rm(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "edit.zip"
+        _run(runner, "create", archive_filepath)
+        _run(runner, "mkdir", f"{archive_filepath}:$.Dir")
+        _run(runner, "put", f"{archive_filepath}:$.File", "-", input="x")
+        _run(runner, "mv", f"{archive_filepath}:$.File", f"{archive_filepath}:$.Dir.Moved")
+        _run(runner, "put", f"{archive_filepath}:$.Gone", "-", input="y")
+        _run(runner, "rm", f"{archive_filepath}:$.Gone")
+        with zipfile.ZipFile(archive_filepath) as archive:
+            assert sorted(archive.namelist()) == ["Dir/", "Dir/Moved"]
 
-    def test_chmod_refused_even_without_access_bits(self, runner: CliRunner, tmp_path):
-        # Sprites has a filetype but no access bits (access=None); chmod must
-        # reach the read-only refusal, not crash on Access(None).
-        result = runner.invoke(cli, ["chmod", f"{_filetype_zip(tmp_path)}:Sprites", "WR/R"])
-        self._refuses(result)
+    def test_chmod_and_set_load(self, runner: CliRunner, tmp_path):
+        archive_filepath = _filetype_zip(tmp_path)
+        _run(runner, "chmod", f"{archive_filepath}:Sprites", "LWR/R")
+        _run(runner, "set-load", f"{archive_filepath}:Sprites", "0x8000")
+        load_address, _exec_address, access = _sparkfs(archive_filepath, "Sprites")
+        assert load_address == 0x8000
+        assert access == 0x1B
+
+    def test_failed_command_leaves_the_archive_unchanged(self, runner: CliRunner, tmp_path):
+        archive_filepath = _filetype_zip(tmp_path)
+        before = archive_filepath.read_bytes()
+        result = runner.invoke(cli, ["put", f"{archive_filepath}:$.No.Such.Dir", "-"], input="x")
+        assert result.exit_code != 0
+        assert archive_filepath.read_bytes() == before
+
+    def test_reading_leaves_the_archive_unchanged(self, runner: CliRunner, tmp_path):
+        archive_filepath = _filetype_zip(tmp_path)
+        before = archive_filepath.read_bytes()
+        _run(runner, "ls", archive_filepath)
+        assert archive_filepath.read_bytes() == before
