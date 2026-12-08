@@ -404,6 +404,8 @@ class _BaseDFS(Filesystem):
             )
         return _DFSMount(dfs)
 
+    volume_noun = "side"
+
     def volumes(self, geometry: Geometry) -> tuple[Volume, ...]:
         # Each surface of a double-sided floppy is an independent DFS
         # volume, designated by its Acorn drive number: side 0 is drive

@@ -318,6 +318,8 @@ Exceptions
 
 .. autoexception:: oaknut.filesystem.VolumeNotFormattedError
 
+.. autoexception:: oaknut.filesystem.VolumeRequiredError
+
 .. autoexception:: oaknut.filesystem.ReadOnlyFilesystemError
 
 .. autoexception:: oaknut.filesystem.InvalidNameError

@@ -74,12 +74,12 @@ class TestBuildDsdFromTwoSsds:
         assert created.exit_code == 0, created.output
 
         # Mark's workflow: copy each SSD's catalogue onto its own side.
-        cp0 = runner.invoke(cli, ["cp", f"{drive0}:$.*", f"{compendium}:$/"])
+        cp0 = runner.invoke(cli, ["cp", f"{drive0}:$.*", f"{compendium}::0.$/"])
         assert cp0.exit_code == 0, cp0.output
         cp2 = runner.invoke(cli, ["cp", f"{drive2}:$.*", f"{compendium}::2.$/"])
         assert cp2.exit_code == 0, cp2.output
 
-        side0 = _names_on(runner, f"{compendium}:$")
+        side0 = _names_on(runner, f"{compendium}::0.$")
         side2 = _names_on(runner, f"{compendium}::2.$")
         assert {"PROG0", "DATA0"} <= side0
         assert {"PROG2", "DATA2"} <= side2
@@ -116,7 +116,7 @@ class TestSplitDsdIntoTwoSsds:
         assert runner.invoke(cli, ["create", str(out0)]).exit_code == 0
         assert runner.invoke(cli, ["create", str(out2)]).exit_code == 0
 
-        ex0 = runner.invoke(cli, ["cp", f"{source}:$.*", f"{out0}:$/"])
+        ex0 = runner.invoke(cli, ["cp", f"{source}::0.$.*", f"{out0}:$/"])
         assert ex0.exit_code == 0, ex0.output
         ex2 = runner.invoke(cli, ["cp", f"{source}::2.$.*", f"{out2}:$/"])
         assert ex2.exit_code == 0, ex2.output
@@ -200,7 +200,7 @@ class TestEveryCommandReachesSideTwo:
         assert result.exit_code == 0, result.output
         side2 = runner.invoke(cli, ["opt", "--as", "display", f"{dsd}::2"])
         assert "3" in side2.output, side2.output
-        side0 = runner.invoke(cli, ["opt", "--as", "display", str(dsd)])
+        side0 = runner.invoke(cli, ["opt", "--as", "display", f"{dsd}::0"])
         assert "0" in side0.output and "3" not in side0.output, side0.output
 
     def test_export_side_two_alone(self, runner: CliRunner, tmp_path: Path) -> None:
@@ -219,7 +219,7 @@ class TestEveryCommandReachesSideTwo:
         result = runner.invoke(cli, ["import", f"{dsd}::2", str(host_dirpath)])
         assert result.exit_code == 0, result.output
         assert "NEWFILE" in _names_on(runner, f"{dsd}::2.$")
-        assert "NEWFILE" not in _names_on(runner, f"{dsd}:$")
+        assert "NEWFILE" not in _names_on(runner, f"{dsd}::0.$")
 
     def test_compact_side_two(self, runner: CliRunner, tmp_path: Path) -> None:
         dsd = self._dsd(tmp_path)

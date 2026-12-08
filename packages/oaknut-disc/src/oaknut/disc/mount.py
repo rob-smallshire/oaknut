@@ -34,7 +34,11 @@ from oaknut.filesystem import (
     region_reader,
     survey,
 )
-from oaknut.filesystem.exceptions import GeometryError
+from oaknut.filesystem.exceptions import (
+    GeometryError,
+    VolumeNotFormattedError,
+    VolumeRequiredError,
+)
 
 from .cli_paths import parse_compound_path
 from .console import print_warning
@@ -164,6 +168,7 @@ def resolve_mount(
     force_filesystem: str | None = None,
     force_geometry: str | None = None,
     force_option: str = "--filesystem",
+    whole_image: bool = False,
 ) -> ResolvedMount:
     """Resolve *compound_path* to a mounted partition and in-partition path.
 
@@ -175,6 +180,13 @@ def resolve_mount(
     reach the file; the returned :class:`ResolvedMount` then owns a live
     mapping and must be used as a context manager so it is released. A
     read-only mount holds a private copy, so the reader is closed at once.
+
+    A path into an image of several formatted volumes (a double-sided DFS
+    disc with files on both sides) must name one; otherwise
+    :class:`~oaknut.filesystem.VolumeRequiredError` is raised rather than
+    guessing the first. A *whole_image* caller, which goes on to visit
+    every volume itself (see :attr:`ResolvedMount.volumes`), is given the
+    first volume instead.
     """
     outer_filepath, inner_path = parse_compound_path(compound_path)
     selector, in_path = split_selector(inner_path)
@@ -210,6 +222,7 @@ def resolve_mount(
             volume = _addressed_volume(filesystem, geometry, surface, designated_path, in_path)
             if writable:
                 reader = _grown_to_geometry(reader, outer_filepath, geometry)
+            region_view = reader
             mount = filesystem.open(reader, geometry, surface=surface)
             chosen_name = partition_name = force_filesystem
         else:
@@ -248,6 +261,8 @@ def resolve_mount(
             mount = filesystem.open(region_view, geometry, surface=surface)
             chosen_name = chosen.filesystem
             partition_name = chosen.partition.selector
+        if volume is None and not whole_image and geometry is not None:
+            _require_volume(filesystem, region_view, geometry, mount, outer_filepath, in_path)
     except BaseException:
         reader.close()
         raise
@@ -275,6 +290,66 @@ def resolve_mount(
         geometry=geometry,
         volume=volume,
         _reader=reader,
+    )
+
+
+def formatted_volumes(filesystem, reader, geometry: Geometry) -> list[Volume]:
+    """The volumes at *geometry* that carry a filesystem, in order.
+
+    A double-sided image of a single-sided disc has a blank second side,
+    which is skipped. The first volume is always counted: it is the one a
+    bare path opens, and opening it reports its own problems.
+    """
+    found = []
+    for index, volume in enumerate(filesystem.volumes(geometry)):
+        if index > 0:
+            try:
+                probe = filesystem.open(reader, geometry, surface=volume.surface)
+            except VolumeNotFormattedError:
+                continue
+            probe_close = getattr(probe, "close", None)
+            if callable(probe_close):
+                probe_close()
+        found.append(volume)
+    return found
+
+
+def _root_directory(mount) -> str:
+    """The name a path from the top of *mount* starts with, for messages.
+
+    Usually the root itself (ADFS ``$``). DFS has a nameless root holding
+    the directories ``$``, ``A``, …, so take the directory a root-level
+    name is joined into instead.
+    """
+    root = mount.path_root()
+    if root:
+        return root
+    return mount.join(root, "x").rpartition(".")[0]
+
+
+def _require_volume(
+    filesystem, reader, geometry, mount, outer_filepath: Path, in_path: str
+) -> None:
+    """Refuse a path that names none of an image's several volumes.
+
+    Raises :class:`~oaknut.filesystem.VolumeRequiredError` when more than
+    one volume is formatted, offering both forms of address for each: the
+    volume itself, and the path on it.
+    """
+    volumes = formatted_volumes(filesystem, reader, geometry)
+    if len(volumes) < 2:
+        return
+    path = in_path or f"{_root_directory(mount)}…"
+    mount_close = getattr(mount, "close", None)
+    if callable(mount_close):
+        mount_close()
+    outer = str(outer_filepath)
+    noun = filesystem.volume_noun
+    whole = " or ".join(f"{outer}:{filesystem.address(volume)}" for volume in volumes)
+    within = " or ".join(f"{outer}:{filesystem.address(volume, path)}" for volume in volumes)
+    raise VolumeRequiredError(
+        f"{outer} has {len(volumes)} formatted {noun}s; name the {noun}: "
+        f"{whole} for the {noun} itself, or {within} for a path on it"
     )
 
 

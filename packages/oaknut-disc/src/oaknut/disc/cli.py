@@ -1537,7 +1537,7 @@ def _volume_mounts(compound_path: str, force: dict, *, writable: bool = False):
     """
     from oaknut.filesystem.exceptions import VolumeNotFormattedError
 
-    first = resolve_mount(compound_path, writable=writable, **force)
+    first = resolve_mount(compound_path, writable=writable, whole_image=True, **force)
     volumes = first.volumes
 
     def label(volume) -> str:

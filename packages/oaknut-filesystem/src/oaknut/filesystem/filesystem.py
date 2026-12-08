@@ -70,6 +70,9 @@ class Filesystem(Extension):
     #: finding, reported by ``disc describe-filesystem``. Empty when the
     #: filesystem's findings carry no fixes.
     repairs: tuple[str, ...] = ()
+    #: What this filesystem calls one of its volumes, in messages: a DFS
+    #: disc's are its *sides*.
+    volume_noun: str = "volume"
 
     @classmethod
     def _kind(cls) -> str:
@@ -128,6 +131,21 @@ class Filesystem(Extension):
         every designation here parses back to the same surface.
         """
         return (Volume(designation="", surface=0),)
+
+    def address(self, volume: Volume, inner_path: str = "") -> str:
+        """The in-image path reaching *inner_path* on *volume*.
+
+        The inverse of :meth:`split_volume`: the designation, then the
+        path within the volume, joined as the filesystem writes them.
+        With no *inner_path* it addresses the volume itself (``:2``). An
+        undesignated volume needs no prefix, so the path is returned
+        unchanged.
+        """
+        if not volume.designation:
+            return inner_path
+        if not inner_path:
+            return volume.designation
+        return f"{volume.designation}.{inner_path}"
 
     def designation_for(self, surface: int, geometry: Geometry) -> str:
         """The user-facing designation of *surface*, for diagnostics.
