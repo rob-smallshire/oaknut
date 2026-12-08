@@ -11,9 +11,11 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 from docutils import nodes
 from docutils.parsers.rst import Directive
+from sphinx.errors import ExtensionError
 
 # Shared base config: extensions, theme, html_static_path, and the
 # autodoc / intersphinx / napoleon defaults common to every body.
@@ -116,21 +118,25 @@ class CliExampleDirective(Directive):
     final_argument_whitespace = False
     option_spec = {"section": str}
 
+    def _fail(self, message: str) -> NoReturn:
+        """Stop the build: a broken recipe must not ship as a docs page.
+
+        Raised rather than reported, since the configuration suppresses
+        docutils warnings, which would swallow an error node unseen.
+        """
+        source, line = self.state_machine.get_source_and_line(self.lineno)
+        raise ExtensionError(f"{source}:{line}: {message}")
+
     def run(self) -> list[nodes.Node]:
         name = self.arguments[0]
         script_filepath = _CLI_EXAMPLES_DIRPATH / f"{name}.py"
         if not script_filepath.is_file():
-            return [
-                self.state.document.reporter.error(
-                    f"cli-example recipe not found: {script_filepath}",
-                    line=self.lineno,
-                )
-            ]
+            self._fail(f"cli-example recipe not found: {script_filepath}")
 
         try:
             raw_output = _run_recipe(script_filepath)
         except RuntimeError as exc:
-            return [self.state.document.reporter.error(str(exc), line=self.lineno)]
+            self._fail(str(exc))
 
         section_name = self.options.get("section")
         if section_name is None:
@@ -139,13 +145,10 @@ class CliExampleDirective(Directive):
             sections = _split_sections(raw_output)
             if section_name not in sections:
                 available = ", ".join(sorted(sections)) or "(none)"
-                return [
-                    self.state.document.reporter.error(
-                        f"cli-example recipe {name!r} has no section "
-                        f"{section_name!r}; available: {available}",
-                        line=self.lineno,
-                    )
-                ]
+                self._fail(
+                    f"cli-example recipe {name!r} has no section "
+                    f"{section_name!r}; available: {available}"
+                )
             display_text = sections[section_name]
 
         block = nodes.literal_block(display_text, display_text)
