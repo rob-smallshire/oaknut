@@ -42,6 +42,22 @@ files become unserviceable without their attributes.
 oaknut-zip reads all three metadata sources from the ZIP and writes them out in a
 format your target system can consume.
 
+## Writing RISC OS archives
+
+The `disc` command (from the `oaknut-disc` package) uses oaknut-zip to
+write archives as well as read them. Every member it writes carries the
+SparkFS extra field, so RISC OS archivers (SparkFS, SparkPlug and the
+RISC OS Info-ZIP) unpack the files with their load and exec addresses,
+access and datestamps intact. To assemble a shelf of BBC Micro disc
+images into one archive, each image in its own directory:
+
+```
+disc create shelf.zip
+disc gather shelf.zip discs/*.ssd
+```
+
+`disc cp`, `put`, `mkdir`, `mv`, `rm` and `chmod` work on an archive too.
+
 ## Prerequisites
 
 oaknut-zip requires only [`uv`](https://docs.astral.sh/uv/). `uv` handles
