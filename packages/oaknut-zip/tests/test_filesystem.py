@@ -222,3 +222,21 @@ class TestRiscOsPathView:
             assert not mount.exists("$.dir.absent")
             with pytest.raises(FileNotFoundError):
                 mount.stat("$.dir.absent")
+
+
+class TestDirectoryMetadata:
+    def test_directory_carries_its_sparkfs_extra(self):
+        # A RISC OS archive stamps its directory members too; the mount
+        # reads that field rather than dropping it.
+        from pathlib import Path
+
+        fixture_filepath = Path(__file__).parent / "fixtures" / "testdir-ro.zip"
+        filesystem = create_filesystem("zip")
+        with reader_for(fixture_filepath) as reader:
+            mount = filesystem.open(reader)
+            meta = mount.acorn_meta("$.testdir")
+            assert (meta.load_address, meta.exec_address, meta.access) == (
+                0x00000058,
+                0x7224B81C,
+                0x03,
+            )

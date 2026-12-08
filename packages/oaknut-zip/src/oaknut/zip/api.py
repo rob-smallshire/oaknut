@@ -43,7 +43,7 @@ from .models import (
     SPARKFS_COUNT_KEY,
     TOTAL_KEY,
 )
-from .parsing import build_inf_index, resolve_metadata
+from .parsing import build_inf_index, parse_sparkfs_extra, resolve_metadata
 
 
 @dataclass(frozen=True)
@@ -82,9 +82,13 @@ def resolved_entries(
             continue
         if info.is_dir():
             source = SOURCE_DIR
-            meta = None
+            meta = parse_sparkfs_extra(info.extra)
+            if meta is not None:
+                source = SOURCE_SPARKFS
             inf_entry = inf_index.get(info.filename)
-            if inf_entry is not None:
+            if meta is None and inf_entry is not None:
+                # The extra field is part of the archive structure, so it
+                # outranks a sidecar, as it does for a file.
                 source, meta = inf_entry
             yield ResolvedEntry(
                 member=info.filename,
