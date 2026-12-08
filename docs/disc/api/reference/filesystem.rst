@@ -106,6 +106,9 @@ A finding a filesystem knows how to correct carries a
 
 .. autofunction:: oaknut.filesystem.fix_of
 
+.. autoclass:: oaknut.filesystem.RewritesImage
+   :members:
+
 .. autoclass:: oaknut.filesystem.StatusReporting
    :members:
 

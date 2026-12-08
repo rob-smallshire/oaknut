@@ -431,6 +431,21 @@ class RegionHost(Protocol):
 
 
 @runtime_checkable
+class RewritesImage(Protocol):
+    """The mount saves by writing its whole image afresh.
+
+    Most mounts write through the reader's live, fixed-size mapping. An
+    archive (a ZIP) cannot: every edit changes its size and layout, so the
+    mount keeps its edits in memory and hands back the complete new image,
+    which the opener writes over the file once the mount is closed.
+    """
+
+    def rewritten_image(self) -> bytes | None:
+        """The image's new bytes, or ``None`` when nothing has changed."""
+        ...
+
+
+@runtime_checkable
 class StatusReporting(Protocol):
     """The filesystem can report human-readable status notes for ``stat``.
 
