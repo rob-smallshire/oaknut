@@ -53,6 +53,27 @@ class TestBrowseZip:
         assert "FFFFF900" in out.with_suffix(".inf").read_text().upper()
 
 
+class TestRiscOsPathView:
+    """Paths into a ZIP are RISC OS paths: ``$.Dir.File``, with a member's
+    ``.`` shown as ``/``."""
+
+    def test_member_dot_is_shown_as_slash(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "plain.zip"
+        with zipfile.ZipFile(archive_filepath, "w") as archive:
+            archive.writestr("Docs/read.me", b"hello")
+        result = runner.invoke(cli, ["ls", f"{archive_filepath}:$.Docs"])
+        assert result.exit_code == 0, result.output
+        assert "read/me" in result.output
+
+    def test_cat_by_risc_os_path(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "plain.zip"
+        with zipfile.ZipFile(archive_filepath, "w") as archive:
+            archive.writestr("Docs/read.me", b"hello")
+        result = runner.invoke(cli, ["cat", f"{archive_filepath}:$.Docs.read/me"])
+        assert result.exit_code == 0, result.output
+        assert result.output == "hello"
+
+
 class TestReadOnlyRefusal:
     """Mutating commands refuse cleanly — a clear message and a non-zero,
     "not permitted" exit code, never a traceback."""

@@ -23,7 +23,7 @@ from __future__ import annotations
 import io
 import zipfile
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from typing import NoReturn
 
 from oaknut.file import AcornMeta
@@ -64,13 +64,72 @@ def _read_only(action: str) -> NoReturn:
     raise ReadOnlyFilesystemError(f"cannot {action}: ZIP archives are read-only")
 
 
-class _ZipMount(AcornWildcards):
-    """A read-only :class:`~oaknut.filesystem.Mount` over a ZIP archive.
+def _swap_separators(name: str) -> str:
+    """Swap ``.`` and ``/`` in one name component.
 
-    Members are addressed by their cleaned path (``dir/file``) — a
-    filename-encoded suffix such as ``,ff9`` stripped — under a nameless
-    root (``""``). The flat ZIP namespace is presented as a directory
-    tree, synthesising directories the archive does not store explicitly.
+    A ZIP member path separates directories with ``/`` and may hold ``.``
+    within a name (``readme.txt``); a RISC OS path separates with ``.`` and
+    writes a host ``.`` as ``/`` (``readme/txt``). SparkFS and RISC OS
+    Info-ZIP translate each name this way, in both directions.
+    """
+    return name.translate(_SEPARATOR_SWAP)
+
+
+_SEPARATOR_SWAP = str.maketrans("./", "/.")
+
+
+@dataclass(eq=False)
+class _Node:
+    """A file or directory of the archive, as the mount presents it.
+
+    A file read from the archive keeps its *member* name and reads its
+    bytes from there; *data*, once set, replaces them. *meta* is the
+    Acorn metadata recovered for it, or ``None`` when it carries none.
+    *date_time* is the member's ZIP timestamp, when it came from one.
+    """
+
+    name: str
+    is_dir: bool
+    parent: _Node | None = None
+    member: str | None = None
+    data: bytes | None = None
+    length: int = 0
+    meta: AcornMeta | None = None
+    date_time: tuple[int, int, int, int, int, int] | None = None
+    children: dict[str, _Node] = field(default_factory=dict)
+
+    @property
+    def path(self) -> str:
+        if self.parent is None:
+            return "$"
+        return f"{self.parent.path}.{self.name}"
+
+    def child(self, name: str) -> _Node | None:
+        """The child called *name*, matched as RISC OS does: exactly, else
+        ignoring case."""
+        found = self.children.get(name)
+        if found is not None:
+            return found
+        folded = name.casefold()
+        for candidate_name, candidate in self.children.items():
+            if candidate_name.casefold() == folded:
+                return candidate
+        return None
+
+    def entry(self) -> Entry:
+        return Entry(name=self.name, is_dir=self.is_dir, length=self.length, path=self.path)
+
+
+class _ZipMount(AcornWildcards):
+    """A :class:`~oaknut.filesystem.Mount` over a ZIP archive, seen as RISC OS sees it.
+
+    Paths are RISC OS paths: a ``$`` root, ``.`` between directories, and
+    a member's ``.`` shown as ``/`` (``Docs/ReadMe.txt`` is
+    ``$.Docs.ReadMe/txt``). A filename-encoded suffix such as ``,ff9`` is
+    stripped from the name it addresses. The ``$.`` may be left off, and
+    names match ignoring case. The flat ZIP namespace is presented as a
+    directory tree, synthesising directories the archive does not store
+    explicitly.
     """
 
     #: RISC OS files carry full 32-bit load/exec; display them as eight
@@ -79,70 +138,105 @@ class _ZipMount(AcornWildcards):
 
     def __init__(self, archive: zipfile.ZipFile):
         self._archive = archive
-        self._entry: dict[str, Entry] = {"": Entry(name="", is_dir=True, path="")}
-        self._children: dict[str, list[Entry]] = {"": []}
-        self._member: dict[str, str] = {}
-        self._meta: dict[str, AcornMeta] = {}
+        self._root = _Node(name="$", is_dir=True)
         self._build()
 
     def _build(self) -> None:
         for resolved in resolved_entries(self._archive):
-            path = resolved.name.rstrip("/")
-            if not path:
+            components = [_swap_separators(part) for part in resolved.name.split("/") if part]
+            if not components:
                 continue
-            parent = path.rpartition("/")[0]
-            self._ensure_dir(parent)
+            date_time = self._archive.getinfo(resolved.member).date_time
+            parent = self._directory_chain(components[:-1])
             if resolved.is_dir:
-                self._ensure_dir(path)
+                directory = self._directory_chain(components)
+                directory.date_time = date_time
                 if resolved.meta is not None:
-                    self._meta[path] = resolved.meta
+                    directory.meta = resolved.meta
                 continue
-            name = path.rpartition("/")[2]
-            entry = Entry(name=name, is_dir=False, length=resolved.file_size, path=path)
-            self._entry[path] = entry
-            self._member[path] = resolved.member
-            self._children[parent].append(entry)
-            if resolved.meta is not None and resolved.meta.has_metadata:
-                self._meta[path] = resolved.meta
+            name = components[-1]
+            meta = (
+                resolved.meta if resolved.meta is not None and resolved.meta.has_metadata else None
+            )
+            parent.children[name] = _Node(
+                name=name,
+                is_dir=False,
+                parent=parent,
+                member=resolved.member,
+                length=resolved.file_size,
+                meta=meta,
+                date_time=date_time,
+            )
 
-    def _ensure_dir(self, path: str) -> None:
-        """Register *path* (and any missing ancestors) as a directory."""
-        if path in self._entry:
-            return
-        parent = path.rpartition("/")[0]
-        self._ensure_dir(parent)
-        entry = Entry(name=path.rpartition("/")[2], is_dir=True, path=path)
-        self._entry[path] = entry
-        self._children[path] = []
-        self._children[parent].append(entry)
+    def _directory_chain(self, components: list[str]) -> _Node:
+        """The directory at *components*, creating any that are missing."""
+        node = self._root
+        for name in components:
+            found = node.child(name)
+            if found is None or not found.is_dir:
+                found = _Node(name=name, is_dir=True, parent=node)
+                node.children[name] = found
+            node = found
+        return node
+
+    @staticmethod
+    def _components(path: str) -> list[str]:
+        """Split a RISC OS *path* into its names, the root ``$`` dropped."""
+        if path in ("", "$"):
+            return []
+        if path.startswith("$."):
+            path = path[2:]
+        return path.split(".")
+
+    def _find(self, path: str) -> _Node | None:
+        node = self._root
+        for name in self._components(path):
+            if not node.is_dir:
+                return None
+            node = node.child(name)
+            if node is None:
+                return None
+        return node
+
+    def _node(self, path: str) -> _Node:
+        node = self._find(path)
+        if node is None:
+            raise FileNotFoundError(path)
+        return node
 
     def path_root(self) -> str:
-        return ""
+        return "$"
 
     def stat(self, path: str) -> Entry:
-        try:
-            return self._entry[path]
-        except KeyError:
-            raise FileNotFoundError(path) from None
+        return self._node(path).entry()
 
     def join(self, parent: str, name: str) -> str:
-        # ZIP member names are POSIX paths under a nameless root.
-        return f"{parent}/{name}" if parent else name
+        if parent in ("", "$"):
+            return f"$.{name}"
+        return f"{parent}.{name}"
 
     def iter_entries(self, path: str) -> Iterable[Entry]:
-        return tuple(self._children.get(path, ()))
+        node = self._find(path)
+        if node is None or not node.is_dir:
+            return ()
+        return tuple(child.entry() for child in node.children.values())
 
     def exists(self, path: str) -> bool:
-        return path in self._entry
+        return self._find(path) is not None
 
     def read_bytes(self, path: str) -> bytes:
-        return self._archive.read(self._member[path])
+        node = self._node(path)
+        if node.is_dir:
+            raise IsADirectoryError(path)
+        if node.data is not None:
+            return node.data
+        return self._archive.read(node.member)
 
     def acorn_meta(self, path: str) -> AcornMeta:
         # J.G. Harston's ZIP rules (mdfs.net Docs/Comp/BBC/Filing/Metadata):
         # a member without an access byte has &33 (WR/WR), and one without
         # an exec address executes at its load address.
-        meta = self._meta.get(path)
+        meta = self._node(path).meta
         if meta is None:
             return AcornMeta(access=_DEFAULT_ACCESS)
         updates = {}

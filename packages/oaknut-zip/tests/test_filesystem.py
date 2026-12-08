@@ -48,10 +48,10 @@ class TestMount:
 
             assert isinstance(mount, WildcardMatching)
             assert mount.wildcard_syntax.chars == "*#"  # Acorn wildcards
-            names = {entry.name for entry in mount.iter_entries("")}
-            assert "hello.txt" in names
-            assert mount.read_bytes("hello.txt") == b"hi there"
-            assert mount.exists("dir/inner.dat")
+            names = {entry.name for entry in mount.iter_entries("$")}
+            assert "hello/txt" in names
+            assert mount.read_bytes("$.hello/txt") == b"hi there"
+            assert mount.exists("$.dir.inner/dat")
 
 
 def _make_filetyped_zip(tmp_path):
@@ -84,8 +84,8 @@ class TestFiletypedLens:
     def test_filetype_decoded_from_metadata(self, tmp_path):
         reader, mount = self._mount(tmp_path)
         try:
-            assert mount.filetype("Sprites") == 0xFF9
-            assert mount.filetype("plain") is None
+            assert mount.filetype("$.Sprites") == 0xFF9
+            assert mount.filetype("$.plain") is None
         finally:
             reader.__exit__(None, None, None)
 
@@ -93,7 +93,7 @@ class TestFiletypedLens:
         reader, mount = self._mount(tmp_path)
         try:
             with pytest.raises(ReadOnlyFilesystemError):
-                mount.set_filetype("Sprites", 0xFFF)
+                mount.set_filetype("$.Sprites", 0xFFF)
         finally:
             reader.__exit__(None, None, None)
 
@@ -108,19 +108,19 @@ class TestHierarchy:
         with reader_for(_make_zip(tmp_path)) as reader:
             mount = filesystem.open(reader)
             root = {e.name: e for e in mount.iter_entries(mount.path_root())}
-            # The nameless root has the file and the synthesised directory —
-            # not the nested member dir/inner.dat.
-            assert set(root) == {"hello.txt", "dir"}
+            # The root has the file and the synthesised directory — not the
+            # nested member dir/inner.dat.
+            assert set(root) == {"hello/txt", "dir"}
             assert root["dir"].is_dir
-            assert not root["hello.txt"].is_dir
+            assert not root["hello/txt"].is_dir
 
     def test_subdirectory_lists_its_own_children(self, tmp_path):
         filesystem = create_filesystem("zip")
         with reader_for(_make_zip(tmp_path)) as reader:
             mount = filesystem.open(reader)
-            inner = list(mount.iter_entries("dir"))
-            assert [e.name for e in inner] == ["inner.dat"]
-            assert inner[0].path == "dir/inner.dat"
+            inner = list(mount.iter_entries("$.dir"))
+            assert [e.name for e in inner] == ["inner/dat"]
+            assert inner[0].path == "$.dir.inner/dat"
 
     def test_stat_root_and_nested(self, tmp_path):
         filesystem = create_filesystem("zip")
@@ -128,8 +128,8 @@ class TestHierarchy:
             mount = filesystem.open(reader)
             assert mount.stat(mount.path_root()).is_dir
             assert mount.exists(mount.path_root())
-            assert mount.stat("dir").is_dir
-            inner = mount.stat("dir/inner.dat")
+            assert mount.stat("$.dir").is_dir
+            inner = mount.stat("$.dir.inner/dat")
             assert not inner.is_dir
             assert inner.length == 3
 
@@ -148,7 +148,7 @@ class TestHierarchy:
                         walk(entry.path)
 
             walk(mount.path_root())
-            assert set(seen) == {"hello.txt", "dir", "dir/inner.dat"}
+            assert set(seen) == {"$.hello/txt", "$.dir", "$.dir.inner/dat"}
 
 
 class TestReadOnly:
@@ -185,6 +185,40 @@ class TestMetadata:
             assert isinstance(mount, AcornMetadata)
             names = {e.name for e in mount.iter_entries(mount.path_root())}
             assert "Sprite" in names  # the ,ff9 suffix is stripped
-            assert mount.acorn_meta("Sprite").infer_filetype() == 0xFF9
+            assert mount.acorn_meta("$.Sprite").infer_filetype() == 0xFF9
             # The clean name addresses the underlying suffixed member.
-            assert mount.read_bytes("Sprite") == b"sprite data"
+            assert mount.read_bytes("$.Sprite") == b"sprite data"
+
+
+class TestRiscOsPathView:
+    """The mount presents the archive as RISC OS does: a ``$`` root, ``.``
+    between directories, and ``.`` and ``/`` swapped within a name."""
+
+    def test_root_is_dollar(self, tmp_path):
+        filesystem = create_filesystem("zip")
+        with reader_for(_make_zip(tmp_path)) as reader:
+            mount = filesystem.open(reader)
+            assert mount.path_root() == "$"
+            assert mount.join("$", "dir") == "$.dir"
+            assert mount.join("$.dir", "inner/dat") == "$.dir.inner/dat"
+
+    def test_paths_may_omit_the_root(self, tmp_path):
+        filesystem = create_filesystem("zip")
+        with reader_for(_make_zip(tmp_path)) as reader:
+            mount = filesystem.open(reader)
+            assert mount.read_bytes("dir.inner/dat") == b"\x00\x01\x02"
+
+    def test_names_match_case_insensitively(self, tmp_path):
+        filesystem = create_filesystem("zip")
+        with reader_for(_make_zip(tmp_path)) as reader:
+            mount = filesystem.open(reader)
+            assert mount.read_bytes("$.DIR.Inner/Dat") == b"\x00\x01\x02"
+            assert mount.stat("$.DIR").path == "$.dir"
+
+    def test_missing_path_raises_file_not_found(self, tmp_path):
+        filesystem = create_filesystem("zip")
+        with reader_for(_make_zip(tmp_path)) as reader:
+            mount = filesystem.open(reader)
+            assert not mount.exists("$.dir.absent")
+            with pytest.raises(FileNotFoundError):
+                mount.stat("$.dir.absent")
