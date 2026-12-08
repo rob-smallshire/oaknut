@@ -221,6 +221,28 @@ class TestEveryCommandReachesSideTwo:
         assert "NEWFILE" in _names_on(runner, f"{dsd}::2.$")
         assert "NEWFILE" not in _names_on(runner, f"{dsd}::0.$")
 
+    def test_rm_side_two_file(self, runner: CliRunner, tmp_path: Path) -> None:
+        dsd = self._dsd(tmp_path)
+        result = runner.invoke(cli, ["rm", f"{dsd}::2.$.OTHER"])
+        assert result.exit_code == 0, result.output
+        assert "OTHER" not in _names_on(runner, f"{dsd}::2.$")
+        assert "AMPLINX" in _names_on(runner, f"{dsd}::2.$")
+        assert "FRONT0" in _names_on(runner, f"{dsd}::0.$")
+
+    def test_rm_side_zero_file(self, runner: CliRunner, tmp_path: Path) -> None:
+        dsd = self._dsd(tmp_path)
+        result = runner.invoke(cli, ["rm", f"{dsd}::0.$.FRONT0"])
+        assert result.exit_code == 0, result.output
+        assert runner.invoke(cli, ["stat", f"{dsd}::0.$.FRONT0"]).exit_code != 0
+        assert "OTHER" in _names_on(runner, f"{dsd}::2.$")
+
+    def test_rm_paths_on_both_sides(self, runner: CliRunner, tmp_path: Path) -> None:
+        dsd = self._dsd(tmp_path)
+        result = runner.invoke(cli, ["rm", f"{dsd}::0.$.FRONT0", ":2.$.OTHER"])
+        assert result.exit_code == 0, result.output
+        assert runner.invoke(cli, ["stat", f"{dsd}::0.$.FRONT0"]).exit_code != 0
+        assert "OTHER" not in _names_on(runner, f"{dsd}::2.$")
+
     def test_compact_side_two(self, runner: CliRunner, tmp_path: Path) -> None:
         dsd = self._dsd(tmp_path)
         result = runner.invoke(cli, ["compact", f"{dsd}::2"])
@@ -233,3 +255,135 @@ class TestEveryCommandReachesSideTwo:
     ) -> None:
         result = runner.invoke(cli, [command, f"{self._dsd(tmp_path)}::2"])
         assert result.exit_code == 0, result.output
+
+
+def _blank_back_dsd(filepath: Path, side0: dict[str, bytes]) -> Path:
+    """A double-sided image of a single-sided disc: side 2 never formatted."""
+    _make_dsd(filepath, side0, {})
+    image = filepath.read_bytes()
+    # Side 2's catalogue is the first track of the second surface.
+    filepath.write_bytes(image[:2560] + bytes(2560) + image[5120:])
+    return filepath
+
+
+def _tsv_rows(output: str) -> list[list[str]]:
+    return [line.split("\t") for line in output.splitlines() if line and not line.startswith("#")]
+
+
+class TestWholeImageCoversEverySide:
+    """With no side named, a command that acts on the whole image visits
+    every formatted side, labelling each by the designation that reaches it;
+    a named side restricts it to that side."""
+
+    def _two(self, tmp_path: Path) -> Path:
+        return _make_dsd(tmp_path / "two.dsd", {"FRONTF": b"front"}, {"REARF": b"rear"})
+
+    def test_stat_of_a_blank_back_side_reports_the_front(self, runner, tmp_path):
+        dsd = _blank_back_dsd(tmp_path / "front.dsd", {"FRONTF": b"front"})
+        result = runner.invoke(cli, ["stat", "--as", "display", str(dsd)])
+        assert result.exit_code == 0, result.output
+        assert "FRONT" in result.output
+        assert "Drive :2" not in result.output
+
+    def test_tree_shows_both_sides(self, runner, tmp_path):
+        result = runner.invoke(cli, ["tree", "--as", "tsv", str(self._two(tmp_path))])
+        assert result.exit_code == 0, result.output
+        rows = _tsv_rows(result.output)
+        names = {row[0] for row in rows}
+        assert {":0", ":2", "FRONTF", "REARF"} <= names
+        rear = next(row for row in rows if row[0] == "REARF")
+        assert ":2" in rear
+
+    def test_tree_of_a_blank_back_side_is_flat(self, runner, tmp_path):
+        dsd = _blank_back_dsd(tmp_path / "front.dsd", {"FRONTF": b"front"})
+        result = runner.invoke(cli, ["tree", "--as", "tsv", str(dsd)])
+        assert result.exit_code == 0, result.output
+        names = {row[0] for row in _tsv_rows(result.output)}
+        assert "FRONTF" in names
+        assert ":0" not in names
+
+    def test_find_searches_both_sides(self, runner, tmp_path):
+        result = runner.invoke(cli, ["find", "--as", "tsv", f"{self._two(tmp_path)}:*F"])
+        assert result.exit_code == 0, result.output
+        paths = {row[0] for row in _tsv_rows(result.output)}
+        assert paths == {":0.$.FRONTF", ":2.$.REARF"}
+
+    def test_find_on_a_named_side_searches_it_alone(self, runner, tmp_path):
+        result = runner.invoke(cli, ["find", "--as", "tsv", f"{self._two(tmp_path)}::2.*F"])
+        assert result.exit_code == 0, result.output
+        assert {row[0] for row in _tsv_rows(result.output)} == {":2.$.REARF"}
+
+    def test_find_results_address_their_files(self, runner, tmp_path):
+        dsd = self._two(tmp_path)
+        result = runner.invoke(cli, ["find", "--as", "tsv", f"{dsd}:*F"])
+        for (path,) in _tsv_rows(result.output):
+            assert runner.invoke(cli, ["cat", f"{dsd}:{path}"]).exit_code == 0, path
+
+    def test_for_each_visits_both_sides(self, runner, tmp_path):
+        dsd = self._two(tmp_path)
+        result = runner.invoke(
+            cli, ["for-each", "--as", "tsv", "--mode", "compound-path", f"{dsd}:*F", "--", "echo"]
+        )
+        assert result.exit_code == 0, result.output
+        paths = {row[0] for row in _tsv_rows(result.output)}
+        assert paths == {":0.$.FRONTF", ":2.$.REARF"}
+        assert f"{dsd}::2.$.REARF" in result.output
+
+    def test_export_writes_a_directory_per_side(self, runner, tmp_path):
+        out = tmp_path / "out"
+        result = runner.invoke(cli, ["export", str(self._two(tmp_path)), str(out)])
+        assert result.exit_code == 0, result.output
+        assert (out / "0" / "$" / "FRONTF").read_bytes() == b"front"
+        assert (out / "2" / "$" / "REARF").read_bytes() == b"rear"
+        # Each side's drive attribute file sits beside its directory.
+        assert "FRONT" in (out / "0.inf").read_text()
+        assert "REAR" in (out / "2.inf").read_text()
+
+    def test_export_of_a_named_side_is_flat(self, runner, tmp_path):
+        out = tmp_path / "out"
+        result = runner.invoke(cli, ["export", f"{self._two(tmp_path)}::2", str(out)])
+        assert result.exit_code == 0, result.output
+        assert (out / "$" / "REARF").read_bytes() == b"rear"
+
+    def test_gather_keeps_both_sides(self, runner, tmp_path):
+        archive = tmp_path / "archive.dat"
+        assert (
+            runner.invoke(cli, ["create", str(archive), "--geometry", "capacity=1MB"]).exit_code
+            == 0
+        )
+        result = runner.invoke(cli, ["gather", str(archive), str(self._two(tmp_path))])
+        assert result.exit_code == 0, result.output
+        assert _names_on(runner, f"{archive}:$.two.0") >= {"FRONTF"}
+        assert _names_on(runner, f"{archive}:$.two.2") >= {"REARF"}
+
+    def test_gather_of_a_named_side(self, runner, tmp_path):
+        archive = tmp_path / "archive.dat"
+        runner.invoke(cli, ["create", str(archive), "--geometry", "capacity=1MB"])
+        result = runner.invoke(cli, ["gather", str(archive), f"{self._two(tmp_path)}::2"])
+        assert result.exit_code == 0, result.output
+        assert _names_on(runner, f"{archive}:$.two") >= {"REARF"}
+
+    def test_gather_of_a_blank_back_side_is_flat(self, runner, tmp_path):
+        archive = tmp_path / "archive.dat"
+        runner.invoke(cli, ["create", str(archive), "--geometry", "capacity=1MB"])
+        dsd = _blank_back_dsd(tmp_path / "front.dsd", {"FRONTF": b"front"})
+        result = runner.invoke(cli, ["gather", str(archive), str(dsd)])
+        assert result.exit_code == 0, result.output
+        assert _names_on(runner, f"{archive}:$.front") >= {"FRONTF"}
+
+    def test_compact_compacts_both_sides(self, runner, tmp_path):
+        dsd = _make_dsd(
+            tmp_path / "gappy.dsd",
+            {"A0": b"a" * 600, "B0": b"b" * 600},
+            {"A2": b"a" * 600, "B2": b"b" * 600},
+        )
+        for path in (f"{dsd}::0.$.A0", f"{dsd}::2.$.A2"):
+            assert runner.invoke(cli, ["rm", path]).exit_code == 0
+        result = runner.invoke(cli, ["compact", str(dsd)])
+        assert result.exit_code == 0, result.output
+        for side, name in ((":0", "B0"), (":2", "B2")):
+            order = runner.invoke(cli, ["storage-order", "--as", "tsv", f"{dsd}:{side}.$"])
+            assert order.exit_code == 0, order.output
+            rows = _tsv_rows(order.output)
+            # The surviving file now starts straight after the catalogue.
+            assert rows and rows[0][0].endswith(name), rows

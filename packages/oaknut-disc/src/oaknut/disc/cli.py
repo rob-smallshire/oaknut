@@ -44,7 +44,7 @@ from .cli_identify import (
     list_filesystems_command,
 )
 from .cli_paths import parse_compound_path
-from .mount import partition_selectors, partition_volumes, resolve_mount
+from .mount import partition_selectors, resolve_mount
 
 # Natural, case-insensitive ordering for directory listings (``ls`` and
 # ``tree``). Display only — it never reorders what a command writes, just
@@ -544,6 +544,8 @@ def tree(
     """Display recursive directory tree.
 
     Accepts a ``COMPOUND_PATH`` (the in-image ``INNER_PATH`` is optional and defaults to the root).
+    With no ``INNER_PATH``, both sides of a double-sided DFS disc are
+    shown, each under the drive that addresses it (``:0``, ``:2``).
     """
     from asyoulikeit.tabular_data import Report, Reports
     from asyoulikeit.tree_data import TreeContent
@@ -597,20 +599,27 @@ def _build_tree_whole_image(
     outer_filepath, _ = parse_compound_path(compound_path)
     image_root = tc.add_root(name=outer_filepath.name)
     if force_filesystem is not None:
-        resolved = resolve_mount(
-            compound_path, force_filesystem=force_filesystem, force_geometry=force_geometry
-        )
-        _attach_children_mount(
-            resolved.mount, resolved.mount.path_root(), image_root, remaining=depth
-        )
+        force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
+        _attach_volumes(compound_path, force, image_root, depth)
         return
     selectors = partition_selectors(outer_filepath)
     multi = len(selectors) > 1
     for selector in selectors:
-        resolved = resolve_mount(f"{outer_filepath}:{selector}:")
-        mount = resolved.mount
         parent = image_root.add_child(name=selector) if multi else image_root
-        _attach_children_mount(mount, mount.path_root(), parent, remaining=depth)
+        _attach_volumes(f"{outer_filepath}:{selector}:", {}, parent, depth)
+
+
+def _attach_volumes(compound_path: str, force: dict, parent, depth: int | None) -> None:
+    """Attach each volume *compound_path* covers beneath *parent*.
+
+    A partition of several formatted volumes (both sides of a DFS disc)
+    gets a node per volume, named by the designation that addresses it;
+    a sole volume's contents attach straight to *parent*.
+    """
+    for volume, resolved, label in _volume_mounts(compound_path, force):
+        node = parent.add_child(name=volume.designation) if label else parent
+        mount = resolved.mount
+        _attach_children_mount(mount, mount.path_root(), node, remaining=depth)
 
 
 def _attach_children_mount(
@@ -814,11 +823,17 @@ def _stat_disc(
     from .mount import split_selector
 
     if force_filesystem is not None:
-        resolved = resolve_mount(
-            compound_path, force_filesystem=force_filesystem, force_geometry=force_geometry
-        )
-        block = _partition_block(resolved.mount, force_filesystem.upper(), geometry=True)
-        return Reports(partition_1=Report(data=block))
+        force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
+        sections = {}
+        for position, (volume, resolved, label) in enumerate(
+            _volume_mounts(compound_path, force), start=1
+        ):
+            if not label:
+                block = _partition_block(resolved.mount, force_filesystem.upper(), geometry=True)
+                return Reports(partition_1=Report(data=block))
+            block = _partition_block(resolved.mount, f"Drive {volume.designation}", geometry=True)
+            sections[f"volume_{position}"] = Report(data=block)
+        return Reports(sections)
 
     selector, _ = split_selector(parse_compound_path(compound_path)[1])
     selectors = partition_selectors(outer_filepath)
@@ -835,19 +850,17 @@ def _stat_disc(
         # double-sided DFS disc is two independent sides. List one block
         # per volume, titled by the designation that addresses it (``:0`` /
         # ``:2``); a sole undesignated volume keeps the flat summary.
-        volumes = partition_volumes(outer_filepath)
-        if len(volumes) > 1:
-            sections = {}
-            for position, volume in enumerate(volumes, start=1):
-                resolved = resolve_mount(f"{outer_filepath}:{selectors[0]}:{volume.designation}")
-                block = _partition_block(
-                    resolved.mount, f"Drive {volume.designation}", geometry=True
-                )
-                sections[f"volume_{position}"] = Report(data=block)
-            return Reports(sections)
-        resolved = resolve_mount(f"{outer_filepath}:{selectors[0]}:")
-        block = _partition_block(resolved.mount, selectors[0].upper(), geometry=True)
-        return Reports(partition_1=Report(data=block))
+        # A blank back side is not a volume, so it is left out.
+        sections = {}
+        for position, (volume, resolved, label) in enumerate(
+            _volume_mounts(f"{outer_filepath}:{selectors[0]}:", {}), start=1
+        ):
+            if not label:
+                block = _partition_block(resolved.mount, selectors[0].upper(), geometry=True)
+                return Reports(partition_1=Report(data=block))
+            block = _partition_block(resolved.mount, f"Drive {volume.designation}", geometry=True)
+            sections[f"volume_{position}"] = Report(data=block)
+        return Reports(sections)
 
     # Multi-partition: a disc envelope (host geometry) then one block per
     # partition, with cylinder ranges accumulated from each slice's size.
@@ -1065,6 +1078,10 @@ def find(compound_path: str, force_filesystem: str | None, force_geometry: str |
     partition prefix that would feed back into a follow-up command
     unchanged.  Single-partition images emit bare paths, unchanged
     from earlier behaviour.
+
+    Both sides of a double-sided DFS disc are searched, and each result
+    carries the drive that reaches it (``:2.$.ELITE``); a pattern naming
+    a side (``image::2.*``) searches that side alone.
     """
     from asyoulikeit import Overflow
     from asyoulikeit.tabular_data import Report, Reports, TableContent
@@ -1094,16 +1111,20 @@ def find(compound_path: str, force_filesystem: str | None, force_geometry: str |
         selectors = partition_selectors(outer_filepath)
         emit_prefix = len(selectors) > 1
 
+    force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
     rows: list[dict] = []
     for sel in selectors:
-        resolved = resolve_mount(
-            f"{outer_filepath}:{sel}:" if sel else f"{outer_filepath}:",
-            force_filesystem=force_filesystem,
-            force_geometry=force_geometry,
-        )
-        mount = resolved.mount
-        prefix = f"{sel}:" if emit_prefix else ""
-        _find_recursive(mount, mount.path_root(), bare_pattern, prefix, rows)
+        # Each formatted side of a double-sided disc is searched in turn,
+        # unless the pattern names one; its results carry the designation.
+        scope = f"{outer_filepath}:{sel}:{bare_pattern}" if sel else compound_path
+        for volume, resolved, _label in _volume_mounts(scope, force):
+            mount = resolved.mount
+            prefix = f"{sel}:" if emit_prefix else ""
+
+            def address(path, resolved=resolved, volume=volume, prefix=prefix):
+                return prefix + volume_address(resolved, volume, path)
+
+            _find_recursive(mount, mount.path_root(), resolved.path, address, rows)
 
     table = TableContent(title="matches")
     # A matched path is atomic and often long; elide it rather than wrap.
@@ -1113,19 +1134,20 @@ def find(compound_path: str, force_filesystem: str | None, force_geometry: str |
     return Reports(matches=Report(data=table))
 
 
-def _find_recursive(mount, path: str, pattern: str, prefix: str, rows: list[dict]) -> None:
+def _find_recursive(mount, path: str, pattern: str, address, rows: list[dict]) -> None:
     """Walk *mount* from *path*, collecting entries matching *pattern*.
 
-    ``prefix`` is prepended to each emitted path — empty on a
-    single-partition image, ``adfs:`` / ``afs:`` on a partitioned one —
-    so every row is directly consumable by a follow-up command.
+    *address* turns a path on *mount* into the path emitted — bare on a
+    single-partition, single-volume image, otherwise prefixed with the
+    ``adfs:`` / ``afs:`` selector or ``:2`` drive that reaches it — so
+    every row is directly consumable by a follow-up command.
     """
     matcher = _matcher(mount)
     for child in mount.iter_entries(path):
         if matcher.matches(pattern, child.name) or matcher.matches(pattern, child.path):
-            rows.append({"path": f"{prefix}{child.path}"})
+            rows.append({"path": address(child.path)})
         if child.is_dir:
-            _find_recursive(mount, child.path, pattern, prefix, rows)
+            _find_recursive(mount, child.path, pattern, address, rows)
 
 
 _FOR_EACH_MODES = ("content", "inner-path", "compound-path", "materialise")
@@ -1194,7 +1216,9 @@ def for_each(
     directories (they have no content to operate on). The ``adfs:`` /
     ``afs:`` / ``acorn-dfs:`` partition selector scopes the search;
     without one, every identified partition is searched and each result
-    is emitted with the selector that addresses it.
+    is emitted with the selector that addresses it. Both sides of a
+    double-sided DFS disc are searched in the same way, each result
+    carrying its drive (``:2.$.ELITE``), unless the pattern names a side.
     """
     from asyoulikeit.tabular_data import Report, Reports, TableContent
 
@@ -1216,18 +1240,23 @@ def for_each(
         selectors = partition_selectors(outer_filepath)
         emit_prefix = len(selectors) > 1
 
-    matches: list[tuple[str, object]] = []
+    force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
+    rows: list[dict] = []
     for sel in selectors:
-        resolved = resolve_mount(
-            f"{outer_filepath}:{sel}:" if sel else f"{outer_filepath}:",
-            force_filesystem=force_filesystem,
-            force_geometry=force_geometry,
-        )
-        mount = resolved.mount
-        prefix = f"{sel}:" if emit_prefix else ""
-        _collect_matches(mount, mount.path_root(), bare_pattern, prefix, matches)
+        # Each formatted side of a double-sided disc is visited in turn,
+        # unless the pattern names one. The command runs while that side's
+        # mount is open, since it reads the matched files.
+        scope = f"{outer_filepath}:{sel}:{bare_pattern}" if sel else compound_path
+        for volume, resolved, _label in _volume_mounts(scope, force):
+            mount = resolved.mount
+            prefix = f"{sel}:" if emit_prefix else ""
 
-    rows = _for_each_run(outer_filepath, matches, list(command_argv), mode)
+            def address(path, resolved=resolved, volume=volume, prefix=prefix):
+                return prefix + volume_address(resolved, volume, path)
+
+            matches: list[tuple[str, object, str]] = []
+            _collect_matches(mount, mount.path_root(), resolved.path, address, matches)
+            rows.extend(_for_each_run(outer_filepath, matches, list(command_argv), mode))
 
     from asyoulikeit import Audience, Overflow
 
@@ -1241,7 +1270,7 @@ def for_each(
     return Reports(results=Report(data=table))
 
 
-def _collect_matches(mount, path: str, pattern: str, prefix: str, out: list) -> None:
+def _collect_matches(mount, path: str, pattern: str, address, out: list) -> None:
     """Walk *mount* from *path*, appending (display_path, mount, real_path) for file matches.
 
     Files only — directories have no content to operate on; descend into
@@ -1252,9 +1281,9 @@ def _collect_matches(mount, path: str, pattern: str, prefix: str, out: list) -> 
         if not child.is_dir and (
             matcher.matches(pattern, child.name) or matcher.matches(pattern, child.path)
         ):
-            out.append((f"{prefix}{child.path}", mount, child.path))
+            out.append((address(child.path), mount, child.path))
         if child.is_dir:
-            _collect_matches(mount, child.path, pattern, prefix, out)
+            _collect_matches(mount, child.path, pattern, address, out)
 
 
 def _for_each_run(outer_filepath, matches: list, command_argv: list[str], mode: str) -> list[dict]:
@@ -1524,38 +1553,72 @@ def _render_free_map_lines(data, width: int) -> list[str]:
 
 
 def _volume_mounts(compound_path: str, force: dict, *, writable: bool = False):
-    """Each formatted volume *compound_path* covers, with its open mount.
+    """Each volume *compound_path* covers, with its open mount.
 
-    A path that addresses one volume (``image::2``) covers that volume
-    alone. Otherwise yields ``(volume, resolved, label)`` for the first
-    volume and each further one — the second side of a double-sided disc
-    — skipping a side that was never formatted (a blank back side, common
-    on a double-sided image of a single-sided disc). *label* names the
-    drive when the image has more than one, for prefixing messages. Each
-    mount is closed (and, when *writable*, flushed) once the caller moves
-    on.
+    A path that names one volume (``image::2``) covers that volume alone.
+    Otherwise it covers every formatted volume — both sides of a
+    double-sided disc, but not a blank back side, common on a
+    double-sided image of a single-sided disc. Yields ``(volume, resolved,
+    label)``, each *resolved* carrying the rest of the path on its own
+    volume. *label* names the drive when more than one volume is covered,
+    for prefixing messages and splitting output by volume; it is empty
+    when there is just one. Each mount is closed (and, when *writable*,
+    saved) once the caller moves on.
     """
-    from oaknut.filesystem.exceptions import VolumeNotFormattedError
+    from oaknut.filesystem import create_filesystem
 
     first = resolve_mount(compound_path, writable=writable, whole_image=True, **force)
-    volumes = first.volumes
+    covered = first.covered_volumes
 
     def label(volume) -> str:
-        return f"drive {volume.designation}: " if len(volumes) > 1 else ""
+        return f"drive {volume.designation}: " if len(covered) > 1 else ""
 
-    if first.volume is not None:
-        with first:
-            yield first.volume, first, label(first.volume)
-        return
     with first:
-        yield volumes[0], first, label(volumes[0])
-    for volume in volumes[1:]:
-        try:
-            side = resolve_mount(f"{first.image}:{volume.designation}", writable=writable, **force)
-        except VolumeNotFormattedError:
-            continue
-        with side:
+        yield covered[0], first, label(covered[0])
+    if len(covered) < 2:
+        return
+    filesystem = create_filesystem(first.filesystem)
+    for volume in covered[1:]:
+        address = filesystem.address(volume, first.path)
+        with resolve_mount(
+            f"{first.image}:{first.partition}:{address}", writable=writable, **force
+        ) as side:
             yield volume, side, label(volume)
+
+
+def _existing_images(ctx, param, values: tuple[str, ...]) -> tuple[str, ...]:
+    """Check each compound path in *values* names an image file that exists.
+
+    A source may name one side of a double-sided disc (``game.dsd::2``),
+    so it is checked by its outer image path, not as a whole.
+    """
+    for value in values:
+        outer_filepath, _inner_path = parse_compound_path(value)
+        if not outer_filepath.is_file():
+            raise click.BadParameter(f"image {str(outer_filepath)!r} does not exist")
+    return values
+
+
+def _volume_dirname(volume) -> str:
+    """The directory name for *volume* when output is split by volume.
+
+    The designation without its punctuation: drive ``:2`` becomes ``2``,
+    a name any host or Acorn filing system can hold.
+    """
+    return volume.designation.lstrip(":") or volume.designation
+
+
+def volume_address(resolved, volume, path: str) -> str:
+    """The in-image path reaching *path* on *volume*, as a result to show.
+
+    Designated only when the image needs it — when a side was named, or
+    more than one is formatted — so a single-sided disc keeps bare paths.
+    """
+    from oaknut.filesystem import create_filesystem
+
+    if resolved.volume is None and len(resolved.covered_volumes) < 2:
+        return path
+    return create_filesystem(resolved.filesystem).address(volume, path)
 
 
 def _print_findings(findings: list[tuple[str, object]]) -> None:
@@ -2135,14 +2198,17 @@ def rm(
     bare_patterns = [split_selector(p)[1] for p in all_paths]
     prefix = f"{selector}:" if selector else ""
 
-    with resolve_mount(
-        f"{outer_filepath}:{prefix}",
-        writable=not dry_run,
-        force_filesystem=force_filesystem,
-        force_geometry=force_geometry,
-    ) as resolved:
-        mount = resolved.mount
-        for pattern in bare_patterns:
+    for bare_pattern in bare_patterns:
+        # Each path is resolved on its own, so a path may name a side of a
+        # double-sided disc (:2.$.X), and paths may name different sides.
+        with resolve_mount(
+            f"{outer_filepath}:{prefix}{bare_pattern}",
+            writable=not dry_run,
+            force_filesystem=force_filesystem,
+            force_geometry=force_geometry,
+        ) as resolved:
+            mount = resolved.mount
+            pattern = resolved.path
             # --force downgrades "no matches" to a no-op.
             try:
                 targets = list(
@@ -2706,20 +2772,26 @@ def gather(
         if base != dst_mount.path_root() and not dst_mount.exists(base):
             dst_mount.make_directory(base, parents=True, exist_ok=True, datestamp=datestamp)
         used: set[str] = set()
+        source_force = {
+            "force_filesystem": source_force_filesystem,
+            "force_geometry": source_force_geometry,
+            "force_option": "--source-filesystem",
+        }
         for source in sources:
-            with resolve_mount(
-                str(source),
-                force_filesystem=source_force_filesystem,
-                force_geometry=source_force_geometry,
-                force_option="--source-filesystem",
-            ) as src_resolved:
+            # Each formatted side of a double-sided source lands in its own
+            # subdirectory, named by its drive ($.Game.0, $.Game.2), unless
+            # the source names one side.
+            dst_dir = None
+            for volume, src_resolved, label in _volume_mounts(str(source), source_force):
                 src_mount = src_resolved.mount
-                title = src_mount.title if isinstance(src_mount, Titled) else ""
-                name = _gather_dir_name(src_resolved.image, title, name_from, grammar, used)
-                dst_dir = _join(base, name)
+                if dst_dir is None:
+                    title = src_mount.title if isinstance(src_mount, Titled) else ""
+                    name = _gather_dir_name(src_resolved.image, title, name_from, grammar, used)
+                    dst_dir = _join(base, name)
+                volume_dir = _join(dst_dir, _volume_dirname(volume)) if label else dst_dir
                 src_root = src_resolved.path or src_mount.path_root()
                 plan = plan_copy(
-                    src_mount, src_root, dst_mount, dst_dir, recursive=True, wildcards=False
+                    src_mount, src_root, dst_mount, volume_dir, recursive=True, wildcards=False
                 )
                 apply_copy(
                     plan,
@@ -2734,7 +2806,7 @@ def gather(
 
 @cli.command(name="gather")
 @click.argument("destination")
-@click.argument("sources", nargs=-1, required=True, type=click.Path(exists=True, path_type=Path))
+@click.argument("sources", nargs=-1, required=True, callback=_existing_images)
 @click.option(
     "--into",
     metavar="DIR",
@@ -2793,7 +2865,10 @@ def gather_cmd(
         disc gather archive.dat discs/*.ssd
 
     Sources may mix DFS and ADFS images; metadata is mapped across formats
-    exactly as ``disc cp`` does, datestamps included. ``--datestamp``
+    exactly as ``disc cp`` does, datestamps included. Each side of a
+    double-sided DFS disc goes to its own subdirectory, named by its drive
+    (``$.Game.0``, ``$.Game.2``); a source naming a side
+    (``game.dsd::2``) contributes that side alone. ``--datestamp``
     restamps everything gathered instead.
     """
     from asyoulikeit.tabular_data import Report, Reports, TableContent
@@ -3757,7 +3832,7 @@ def compact(
     """Defragment a disc image, consolidating free space.
 
     Each side of a double-sided DFS disc is compacted on its own;
-    ``image::2`` addresses the second.
+    ``image::2`` compacts the second alone.
 
     With ``--order``, the named files are placed first (in the lowest
     sectors), which only filesystems with a defined on-disc order accept.
@@ -3766,12 +3841,10 @@ def compact(
 
     order_paths = tuple(spec for chunk in order for spec in chunk.split(",") if spec)
 
-    with resolve_mount(
-        compound_path,
-        writable=True,
-        force_filesystem=force_filesystem,
-        force_geometry=force_geometry,
-    ) as resolved:
+    # Each formatted side of a double-sided disc is compacted on its own,
+    # unless the path names one.
+    force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
+    for _volume, resolved, _label in _volume_mounts(compound_path, force, writable=True):
         mount = resolved.mount
         if not isinstance(mount, Compactable):
             raise click.ClickException(f"{resolved.filesystem} images cannot be compacted")
@@ -3813,9 +3886,10 @@ def export_cmd(
 ) -> None:
     """Bulk-export an image, or the part a path addresses, to a host directory.
 
-    With no in-image path the whole image is exported; ``image::2``
-    exports the second side of a double-sided DFS disc, and a directory
-    path exports that directory's contents. A ``/`` in an Acorn name,
+    With no in-image path the whole image is exported: a double-sided
+    DFS disc writes each side to its own directory, named by its drive
+    (``out/0``, ``out/2``). ``image::2`` exports the second side alone,
+    and a directory path exports that directory's contents. A ``/`` in an Acorn name,
     which a host name cannot hold, becomes ``.`` as RISC OS's DOSFS
     writes it; the ``.inf`` sidecar keeps the true name.
 
@@ -3851,21 +3925,25 @@ def export_cmd(
 
     host_dir.mkdir(parents=True, exist_ok=True)
 
-    resolved = resolve_mount(
-        compound_path, force_filesystem=force_filesystem, force_geometry=force_geometry
-    )
-    mount = resolved.mount
-    typed_metadata = _resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE
-    unexported = export_host_tree(
-        mount,
-        resolved.path or mount.path_root(),
-        host_dir,
-        meta_format=resolved_meta_format,
-        owner=owner,
-        typed_metadata=typed_metadata,
-        warn=lambda message: print_warning(f"warning: {message}"),
-        on_exported=(lambda name: click.echo(name, err=True)) if verbose else None,
-    )
+    # Each formatted side of a double-sided disc goes to its own directory,
+    # named by its drive (out/0, out/2), unless the path names one side.
+    force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
+    unexported = 0
+    for volume, resolved, label in _volume_mounts(compound_path, force):
+        mount = resolved.mount
+        target_dirpath = host_dir / _volume_dirname(volume) if label else host_dir
+        target_dirpath.mkdir(exist_ok=True)
+        typed_metadata = _resolve_metadata_lens(metadata_lens, False, mount) is Lens.TYPE_DATE
+        unexported += export_host_tree(
+            mount,
+            resolved.path or mount.path_root(),
+            target_dirpath,
+            meta_format=resolved_meta_format,
+            owner=owner,
+            typed_metadata=typed_metadata,
+            warn=lambda message, label=label: print_warning(f"warning: {label}{message}"),
+            on_exported=(lambda name: click.echo(name, err=True)) if verbose else None,
+        )
     if unexported:
         plural = "" if unexported == 1 else "s"
         click.echo(f"{unexported} object{plural} could not be exported", err=True)
