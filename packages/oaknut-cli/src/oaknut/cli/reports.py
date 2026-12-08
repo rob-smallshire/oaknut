@@ -75,7 +75,11 @@ def bytes_cell(num_bytes: int) -> ByAudience:
 
 
 def address_cell(
-    address: int, *, conceal: bool = False, min_digits: int = 6, max_digits: int | None = None
+    address: int | None,
+    *,
+    conceal: bool = False,
+    min_digits: int = 6,
+    max_digits: int | None = None,
 ) -> ByAudience:
     """An Acorn load/exec address as an audience-aware cell.
 
@@ -98,8 +102,12 @@ def address_cell(
     keeps the raw integer: a filetype-stamped file's load/exec hold an
     encoded filetype and datestamp shown in their own columns, yet a
     machine consumer still gets the faithful bytes.
+
+    An *address* of ``None`` — one the source does not record, as for a
+    ZIP member without Acorn metadata — is blank for humans and ``None``
+    for machines.
     """
-    if conceal:
+    if conceal or address is None:
         return ByAudience(machine=address, human="")
     shown = address if max_digits is None else address & ((1 << (4 * max_digits)) - 1)
     digits = max(min_digits, len(f"{shown:X}"))

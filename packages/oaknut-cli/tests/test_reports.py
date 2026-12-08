@@ -44,6 +44,12 @@ class TestAddressCell:
         assert isinstance(cell, ByAudience)
         assert cell.machine == 0x1900
 
+    def test_unknown_address_is_blank(self):
+        # A source that records no address (a ZIP member without Acorn
+        # metadata) shows a blank cell, and machines get null.
+        cell = address_cell(None)
+        assert (cell.machine, cell.human) == (None, "")
+
     def test_human_keeps_0x_prefix(self):
         assert address_cell(0x1900).human.startswith("0x")
 
