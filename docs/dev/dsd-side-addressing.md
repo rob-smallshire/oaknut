@@ -9,6 +9,13 @@ precedence; and `disc stat` lists each side. Native syntax
 `image::2.$.FILE` reaches the second side. Amend this file in place; commit
 history is the discussion log.
 
+**Superseded in part**, 2026-12-08 (branch `dsd-require-side`): an
+unqualified path no longer defaults to drive 0. On an image with more than
+one formatted side, whole-image commands cover every side, and
+single-volume commands refuse a path that names no side. See
+`cli-design.md`, "Drive addressing within a DFS partition". The
+drive-0-default passages below record the earlier design.
+
 ## Context
 
 A user (Mark) asked how to copy onto the second side of a double-sided DFS
