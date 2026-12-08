@@ -77,5 +77,5 @@ with in_tmp_dir():
 
     section("verify")
     show("disc stat compendium.dsd")
-    show("disc ls compendium.dsd:$")
+    show("disc ls 'compendium.dsd::0.$'")
     show("disc ls 'compendium.dsd::2.$'")
