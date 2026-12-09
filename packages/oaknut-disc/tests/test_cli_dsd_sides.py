@@ -325,9 +325,11 @@ class TestWholeImageCoversEverySide:
             cli, ["for-each", "--as", "tsv", "--mode", "compound-path", f"{dsd}:*F", "--", "echo"]
         )
         assert result.exit_code == 0, result.output
-        paths = {row[0] for row in _tsv_rows(result.output)}
-        assert paths == {":0.$.FRONTF", ":2.$.REARF"}
-        assert f"{dsd}::2.$.REARF" in result.output
+        outputs = dict(_tsv_rows(result.output))
+        assert set(outputs) == {":0.$.FRONTF", ":2.$.REARF"}
+        # TSV escapes the backslashes of a Windows host path, so only the
+        # image name and the in-image part are compared.
+        assert outputs[":2.$.REARF"].endswith(f"{dsd.name}::2.$.REARF")
 
     def test_export_writes_a_directory_per_side(self, runner, tmp_path):
         out = tmp_path / "out"
