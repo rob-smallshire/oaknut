@@ -11,7 +11,7 @@ image; it is also pulled in automatically by ``oaknut-dfs`` and
 Prerequisites
 -------------
 
-``oaknut-basic`` requires Python 3.11 or newer.
+``oaknut-basic`` requires Python 3.12 or newer.
 
 This guide leads with `uv <https://docs.astral.sh/uv/>`__ because that's
 how the project is developed and what every internal command shows. If
@@ -29,14 +29,19 @@ Installing the package puts an ``oaknut-basic`` executable on ``PATH``:
 
 .. code-block:: sh
 
-   uv tool install oaknut-basic
+   uv tool install --python 3.12 oaknut-basic
    oaknut-basic --help
+
+The ``--python 3.12`` option has uv run the tool on Python 3.12,
+downloading it if need be. oaknut requires Python 3.12 or later, and
+without the option uv uses the default Python on your machine: on
+Python 3.11 that installs an old release of oaknut.
 
 Or run it once, without installing, via ``uvx``:
 
 .. code-block:: sh
 
-   uvx oaknut-basic number menu.bas
+   uvx --python 3.12 oaknut-basic number menu.bas
 
 The same distribution is also the importable library; installing it with
 ``uv add`` or ``pip install`` (below) gives you both the codec and the

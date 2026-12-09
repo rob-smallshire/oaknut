@@ -13,7 +13,7 @@ just that.
 Prerequisites
 -------------
 
-The oaknut packages require Python 3.11 or newer.
+The oaknut packages require Python 3.12 or newer.
 
 This guide leads with `uv <https://docs.astral.sh/uv/>`__ because
 that's how the project is developed and what every internal command
@@ -62,11 +62,16 @@ with a concrete example invocation against an ``image.ssd``:
 
    .. code-block:: sh
 
-      uvx oaknut-disc ls image.ssd
+      uvx --python 3.12 oaknut-disc ls image.ssd
 
    For a persistent install that puts ``disc`` on your shell ``PATH``,
-   use ``uv tool install oaknut-disc`` once, then ``disc ls image.ssd``
-   from any shell thereafter.
+   use ``uv tool install --python 3.12 oaknut-disc`` once, then
+   ``disc ls image.ssd`` from any shell thereafter.
+
+   The ``--python 3.12`` option has uv run the tool on Python 3.12,
+   downloading it if need be. oaknut requires Python 3.12 or later, and
+   without the option uv uses the default Python on your machine: on
+   Python 3.11 that installs an old release of oaknut.
 
 2. **Add to a uv-managed Python project.** Use this when your project
    drives ``disc`` from a script you are writing, or when you want to

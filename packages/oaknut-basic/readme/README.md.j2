@@ -37,12 +37,15 @@ Install as a tool for the `oaknut-basic` command, or add it to a project for
 the library:
 
 ```
-uv tool install oaknut-basic     # the command-line tool
-uv add oaknut-basic              # the importable library
+uv tool install --python 3.12 oaknut-basic     # the command-line tool
+uv add oaknut-basic                            # the importable library
 ```
 
-`pip` works identically with the same names. `oaknut-basic` requires Python
-3.11 or newer.
+`oaknut-basic` requires Python 3.12 or newer. The `--python 3.12` option has
+uv run the tool on Python 3.12, downloading it if need be; without it, uv
+uses the default Python on your machine, and on Python 3.11 that installs an
+old release. `pip` works identically with the same names, under Python 3.12
+or later.
 
 ## Command-line usage
 

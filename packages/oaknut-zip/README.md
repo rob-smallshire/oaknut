@@ -96,17 +96,22 @@ for other methods including pip, pipx, Cargo, Conda, Winget, and Scoop.
 ### Run without installing
 
 ```
-uvx oaknut-zip <command> [options]
+uvx --python 3.12 oaknut-zip <command> [options]
 ```
 
-This always uses the latest published version, but has a small startup
-overhead on each invocation.
+uv keeps the downloaded copy, so later runs start quickly; `uvx --python
+3.12 oaknut-zip@latest` fetches a newer release when there is one.
 
 ### Persistent install
 
 ```
-uv tool install oaknut-zip
+uv tool install --python 3.12 oaknut-zip
 ```
+
+The `--python 3.12` option has uv run the tool on Python 3.12, downloading it
+if need be. oaknut requires Python 3.12 or later, and without the option uv
+uses the default Python on your machine: on Python 3.11 that installs an old
+release of oaknut.
 
 Subsequently run as just `oaknut-zip`:
 

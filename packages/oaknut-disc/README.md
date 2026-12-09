@@ -31,14 +31,19 @@ Python installation and virtual environments for you.
 ### Run without installing
 
 ```
-uvx --from oaknut-disc disc <command> [options]
+uvx --python 3.12 oaknut-disc <command> [options]
 ```
 
 ### Persistent install
 
 ```
-uv tool install oaknut-disc
+uv tool install --python 3.12 oaknut-disc
 ```
+
+The `--python 3.12` option has uv run the tool on Python 3.12, downloading it
+if need be. oaknut requires Python 3.12 or later, and without the option uv
+uses the default Python on your machine: on Python 3.11 that installs an old
+release of oaknut.
 
 then invoke it as just `disc`:
 
@@ -46,7 +51,7 @@ then invoke it as just `disc`:
 disc <command> [options]
 ```
 
-Or with pip:
+Or with pip, under Python 3.12 or later:
 
 ```
 pip install oaknut-disc
