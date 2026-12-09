@@ -355,12 +355,13 @@ def formatted_volumes(filesystem, reader, geometry: Geometry) -> list[Volume]:
     return found
 
 
-def _root_directory(mount) -> str:
-    """The name a path from the top of *mount* starts with, for messages.
+def root_directory(mount) -> str:
+    """The directory a path from the top of *mount* starts in.
 
     Usually the root itself (ADFS ``$``). DFS has a nameless root holding
     the directories ``$``, ``A``, …, so take the directory a root-level
-    name is joined into instead.
+    name is joined into instead (``$``). A ZIP's root is nameless with
+    nothing implied, so this is empty there.
     """
     root = mount.path_root()
     if root:
@@ -375,7 +376,7 @@ def _refuse_unnamed_volume(filesystem, volumes, mount, outer_filepath: Path, in_
     forms of address for each volume: the volume itself, and the path on
     it.
     """
-    path = in_path or f"{_root_directory(mount)}…"
+    path = in_path or f"{root_directory(mount)}…"
     mount_close = getattr(mount, "close", None)
     if callable(mount_close):
         mount_close()

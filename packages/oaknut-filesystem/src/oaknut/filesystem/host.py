@@ -274,8 +274,15 @@ def _export_directory(
     unexported = 0
     for child in children:
         # A ``/`` in an Acorn leaf is the host's separator: swap it for
-        # ``.`` as RISC OS does; the sidecar keeps the true name.
-        child_host_path = host_dirpath / acorn_to_host_filename(child.name)
+        # ``.`` as RISC OS does; the sidecar keeps the true name. A leaf
+        # whose host name could leave *host_dirpath* (``..``, say, from a
+        # crafted image) is skipped, with everything beneath it.
+        try:
+            child_host_path = host_dirpath / acorn_to_host_filename(child.name)
+        except FSError as exc:
+            _warn(warn, _naming(child.path, exc))
+            unexported += 1
+            continue
         if child.is_dir:
             unexported += _export_directory(
                 mount,

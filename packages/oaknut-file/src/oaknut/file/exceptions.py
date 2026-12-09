@@ -103,3 +103,16 @@ class DatestampRangeError(FSError):
     since 1900-01-01 00:00:00, so it cannot represent an instant before
     1900 or beyond the field's overflow in the 23rd century.
     """
+
+
+class UnsafeHostFilenameError(FSError):
+    """An Acorn leaf name has no host filename that stays where it is put.
+
+    The host filename for a leaf (see
+    :func:`~oaknut.file.acorn_to_host_filename`) must name an entry inside
+    the directory it is written into. A leaf made only of slashes becomes
+    ``.`` or ``..`` there, and one holding ``\\``, ``:`` or NUL can be a
+    separator, a drive or a truncation on some host. Such leaves occur only
+    on crafted or damaged discs and archives; exporting refuses them rather
+    than write outside its target directory.
+    """

@@ -51,6 +51,7 @@ from oaknut.filesystem import (
     ImageReader,
     InvalidNameError,
     Lens,
+    NameGrammar,
     ReadOnlyFilesystemError,
     Rejection,
     describe_bytes,
@@ -150,7 +151,9 @@ class _Node:
     @property
     def path(self) -> str:
         if self.parent is None:
-            return "$"
+            return ""
+        if self.parent.parent is None:
+            return self.name
         return f"{self.parent.path}.{self.name}"
 
     @property
@@ -194,14 +197,64 @@ class _Node:
         return Entry(name=self.name, is_dir=self.is_dir, length=self.length, path=self.path)
 
 
+@dataclass(frozen=True)
+class _ZipNameGrammar(NameGrammar):
+    """The ZIP name rules, with one more: a leaf is not all slashes.
+
+    Each slash is stored as a ``.`` (the RISC OS swap), so such a leaf
+    would become a ``.`` or ``..`` member path component.
+    """
+
+    def validate(self, name: str) -> None:
+        super().validate(name)
+        if not name.strip("/"):
+            raise InvalidNameError(
+                f"Filename {name!r} would be stored as {_swap_separators(name)!r}, "
+                "a path that leaves the directory it is unpacked into"
+            )
+
+
+#: What a leaf written into a ZIP may hold. The archive is meant for RISC
+#: OS, and must unpack inside the directory it is unpacked into, wherever
+#: that is: so no path separator of oaknut, RISC OS or Windows, none of the
+#: RISC OS path characters (``^`` alone is the parent directory), no
+#: control characters, and no leaf of slashes (see :class:`_ZipNameGrammar`).
+#: Names already in an archive are read whatever they hold.
+ZIP_NAME_GRAMMAR = _ZipNameGrammar(
+    max_length=255,
+    forbidden=".:\\$&@^%",
+    forbidden_reason=("the path separators . : and \\, and the RISC OS path characters $ & @ ^ %"),
+    seven_bit=False,
+    allow_control=False,
+    case="insensitive",
+    codec=None,
+    notes=(
+        "A leaf made only of slashes is refused: each / is stored as . in the "
+        "member path, so it would name the directory itself or its parent.",
+        "Names already in an archive are read whatever they hold; an archive "
+        "holding a member path that leaves its directory (an absolute path, "
+        "or one with a . or .. component or a backslash) is not written back.",
+    ),
+)
+
+
+def _unsafe_member_name(member_name: str) -> bool:
+    """Whether *member_name* could unpack outside its target directory."""
+    if member_name.startswith("/") or "\\" in member_name:
+        return True
+    return any(not part.strip(".") for part in member_name.rstrip("/").split("/"))
+
+
 class _ZipMount(AcornWildcards):
     """A :class:`~oaknut.filesystem.Mount` over a ZIP archive, seen as RISC OS sees it.
 
-    Paths are RISC OS paths: a ``$`` root, ``.`` between directories, and
-    a member's ``.`` shown as ``/`` (``Docs/ReadMe.txt`` is
-    ``$.Docs.ReadMe/txt``). A filename-encoded suffix such as ``,ff9`` is
-    stripped from the name it addresses. The ``$.`` may be left off, and
-    names match ignoring case. The flat ZIP namespace is presented as a
+    Paths are RISC OS paths, as RISC OS presents those inside an image
+    file: the archive itself is the top-level directory, with no root name
+    of its own (the root path is empty, and member paths are relative),
+    ``.`` between directories, and a member's ``.`` shown as ``/``
+    (``Docs/ReadMe.txt`` is ``Docs.ReadMe/txt``). A ``$`` is an ordinary
+    name. A filename-encoded suffix such as ``,ff9`` is stripped from the
+    name it addresses, and names match ignoring case. The flat ZIP namespace is presented as a
     directory tree, synthesising directories the archive does not store
     explicitly.
 
@@ -217,7 +270,7 @@ class _ZipMount(AcornWildcards):
         self._archive = archive
         self._writable = writable
         self._changed = False
-        self._root = _Node(name="$", is_dir=True)
+        self._root = _Node(name="", is_dir=True)
         self._build()
 
     def _build(self) -> None:
@@ -260,11 +313,9 @@ class _ZipMount(AcornWildcards):
 
     @staticmethod
     def _components(path: str) -> list[str]:
-        """Split a RISC OS *path* into its names, the root ``$`` dropped."""
-        if path in ("", "$"):
+        """Split a RISC OS *path*, relative to the archive, into its names."""
+        if not path:
             return []
-        if path.startswith("$."):
-            path = path[2:]
         return path.split(".")
 
     def _find(self, path: str) -> _Node | None:
@@ -295,7 +346,7 @@ class _ZipMount(AcornWildcards):
         for component in components[:-1]:
             found = parent.child(component) if parent.is_dir else None
             if found is None or not found.is_dir:
-                raise FileNotFoundError(f"no directory to hold {path!r}")
+                raise FilesystemError(f"no directory to hold {path!r}")
             parent = found
         return parent, name
 
@@ -308,14 +359,14 @@ class _ZipMount(AcornWildcards):
     # -- Mount --
 
     def path_root(self) -> str:
-        return "$"
+        return ""
 
     def stat(self, path: str) -> Entry:
         return self._node(path).entry()
 
     def join(self, parent: str, name: str) -> str:
-        if parent in ("", "$"):
-            return f"$.{name}"
+        if not parent:
+            return name
         return f"{parent}.{name}"
 
     def iter_entries(self, path: str) -> Iterable[Entry]:
@@ -343,6 +394,7 @@ class _ZipMount(AcornWildcards):
         parent, name = self._parent_and_name(path)
         node = parent.child(name)
         if node is None:
+            ZIP_NAME_GRAMMAR.validate(name)
             load_address, exec_address = _stamped(datetime.now())
             node = _Node(
                 name=name,
@@ -377,6 +429,7 @@ class _ZipMount(AcornWildcards):
         if node.parent is None:
             raise FilesystemError("cannot rename the root directory")
         parent, name = self._parent_and_name(new_path)
+        ZIP_NAME_GRAMMAR.validate(name)
         existing = parent.child(name)
         if existing is not None and existing is not node:
             raise FilesystemError(f"{existing.path!r} already exists")
@@ -424,7 +477,8 @@ class _ZipMount(AcornWildcards):
                 node = found
                 continue
             if not last and not parents:
-                raise FileNotFoundError(f"no directory to hold {path!r}")
+                raise FilesystemError(f"no directory to hold {path!r}")
+            ZIP_NAME_GRAMMAR.validate(name)
             load_address, exec_address = _stamped(when)
             found = _Node(
                 name=name,
@@ -531,6 +585,12 @@ class _ZipMount(AcornWildcards):
         """The whole archive as edited, or ``None`` when nothing changed."""
         if not self._changed:
             return None
+        unsafe = [n.member_name for n in self._root.walk() if _unsafe_member_name(n.member_name)]
+        if unsafe:
+            raise FilesystemError(
+                "the archive holds member paths that leave the directory it is "
+                f"unpacked into, so is not written back: {', '.join(map(repr, unsafe))}"
+            )
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.comment = self._archive.comment
@@ -567,6 +627,7 @@ class Zip(Filesystem):
     """
 
     wildcard_syntax = ACORN_WILDCARDS
+    name_grammar = ZIP_NAME_GRAMMAR
     extensions = frozenset({".zip"})
     creates = frozenset({".zip"})
 

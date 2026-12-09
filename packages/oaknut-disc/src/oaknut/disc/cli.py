@@ -1869,15 +1869,18 @@ def _put_target(
 ) -> str:
     """Resolve the in-image path ``put`` writes to.
 
-    A destination that names a *directory* (the root ``$``/empty, or an
-    existing directory) derives the leaf from ``--name`` → the sidecar's
+    A destination that names a *directory* (empty, the root, the directory
+    a root-level name lands in — ``$`` on DFS and ADFS — or an existing
+    directory) derives the leaf from ``--name`` → the sidecar's
     Acorn name → the host filename. A destination that names a *file* uses
     that name, unless ``--name`` overrides it. The Acorn path separator is
     ``.``; a sidecar name is reduced to its leaf so a stored ``$.NAME``
     still lands as ``NAME`` in the chosen directory.
     """
+    from .mount import root_directory
+
     root = mount.path_root()
-    root_dest = inner_path in ("", "$") or inner_path == root
+    root_dest = inner_path in ("", root, root_directory(mount))
     existing_dir = (
         bool(inner_path)
         and not root_dest

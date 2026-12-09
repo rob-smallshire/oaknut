@@ -32,4 +32,4 @@ with in_tmp_dir():
     show("disc gather shelf.zip discs/D-MU05_01.ssd discs/aab-01.ssd")
 
     section("addresses")
-    show("disc ls --detailed --metadata-lens addresses 'shelf.zip:$.aab-01'")
+    show("disc ls --detailed --metadata-lens addresses 'shelf.zip:aab-01'")

@@ -10,6 +10,7 @@ import zipfile
 
 from click.testing import CliRunner
 from oaknut.disc.cli import cli
+from oaknut.exception import ExitCode
 
 
 def _filetype_zip(tmp_path):
@@ -54,14 +55,14 @@ class TestBrowseZip:
 
 
 class TestRiscOsPathView:
-    """Paths into a ZIP are RISC OS paths: ``$.Dir.File``, with a member's
-    ``.`` shown as ``/``."""
+    """Paths into a ZIP are RISC OS paths, relative to the archive:
+    ``Dir.File``, with a member's ``.`` shown as ``/``."""
 
     def test_member_dot_is_shown_as_slash(self, runner: CliRunner, tmp_path):
         archive_filepath = tmp_path / "plain.zip"
         with zipfile.ZipFile(archive_filepath, "w") as archive:
             archive.writestr("Docs/read.me", b"hello")
-        result = runner.invoke(cli, ["ls", f"{archive_filepath}:$.Docs"])
+        result = runner.invoke(cli, ["ls", f"{archive_filepath}:Docs"])
         assert result.exit_code == 0, result.output
         assert "read/me" in result.output
 
@@ -69,7 +70,7 @@ class TestRiscOsPathView:
         archive_filepath = tmp_path / "plain.zip"
         with zipfile.ZipFile(archive_filepath, "w") as archive:
             archive.writestr("Docs/read.me", b"hello")
-        result = runner.invoke(cli, ["cat", f"{archive_filepath}:$.Docs.read/me"])
+        result = runner.invoke(cli, ["cat", f"{archive_filepath}:Docs.read/me"])
         assert result.exit_code == 0, result.output
         assert result.output == "hello"
 
@@ -126,7 +127,7 @@ class TestWriteZip:
         _run(
             runner,
             "put",
-            f"{archive_filepath}:$.Docs.New",
+            f"{archive_filepath}:Docs.New",
             "-",
             "--load",
             "0x1900",
@@ -147,7 +148,7 @@ class TestWriteZip:
         )
         archive_filepath = tmp_path / "games.zip"
         _run(runner, "create", archive_filepath)
-        _run(runner, "cp", "-r", f"{disc_filepath}:", f"{archive_filepath}:$.Elite.")
+        _run(runner, "cp", "-r", f"{disc_filepath}:", f"{archive_filepath}:Elite.")
         assert _sparkfs(archive_filepath, "Elite/ELITE")[:2] == (0xFFFF1900, 0xFFFF8023)
         assert _sparkfs(archive_filepath, "Elite/B/LOADER")[:2] == (0x0E00, 0x0E00)
 
@@ -194,19 +195,20 @@ class TestWriteZip:
     def test_find_on_an_archive_emits_riscos_paths(self, runner: CliRunner, tmp_path):
         archive_filepath = tmp_path / "shelf.zip"
         _run(runner, "create", archive_filepath)
-        _run(runner, "mkdir", f"{archive_filepath}:$.Docs")
-        _run(runner, "put", f"{archive_filepath}:$.Docs.Readme", "-", input="x")
+        _run(runner, "mkdir", f"{archive_filepath}:Docs")
+        _run(runner, "put", f"{archive_filepath}:Docs.Readme", "-", input="x")
         result = _run(runner, "find", f"{archive_filepath}:Readme", "--as", "tsv")
-        assert "$.Docs.Readme" in result.output
+        paths = [line for line in result.output.splitlines() if not line.startswith("#")]
+        assert paths == ["Docs.Readme"]
 
     def test_mkdir_mv_rm(self, runner: CliRunner, tmp_path):
         archive_filepath = tmp_path / "edit.zip"
         _run(runner, "create", archive_filepath)
-        _run(runner, "mkdir", f"{archive_filepath}:$.Dir")
-        _run(runner, "put", f"{archive_filepath}:$.File", "-", input="x")
-        _run(runner, "mv", f"{archive_filepath}:$.File", f"{archive_filepath}:$.Dir.Moved")
-        _run(runner, "put", f"{archive_filepath}:$.Gone", "-", input="y")
-        _run(runner, "rm", f"{archive_filepath}:$.Gone")
+        _run(runner, "mkdir", f"{archive_filepath}:Dir")
+        _run(runner, "put", f"{archive_filepath}:File", "-", input="x")
+        _run(runner, "mv", f"{archive_filepath}:File", f"{archive_filepath}:Dir.Moved")
+        _run(runner, "put", f"{archive_filepath}:Gone", "-", input="y")
+        _run(runner, "rm", f"{archive_filepath}:Gone")
         with zipfile.ZipFile(archive_filepath) as archive:
             assert sorted(archive.namelist()) == ["Dir/", "Dir/Moved"]
 
@@ -221,7 +223,7 @@ class TestWriteZip:
     def test_failed_command_leaves_the_archive_unchanged(self, runner: CliRunner, tmp_path):
         archive_filepath = _filetype_zip(tmp_path)
         before = archive_filepath.read_bytes()
-        result = runner.invoke(cli, ["put", f"{archive_filepath}:$.No.Such.Dir", "-"], input="x")
+        result = runner.invoke(cli, ["put", f"{archive_filepath}:No.Such.Dir", "-"], input="x")
         assert result.exit_code != 0
         assert archive_filepath.read_bytes() == before
 
@@ -230,3 +232,26 @@ class TestWriteZip:
         before = archive_filepath.read_bytes()
         _run(runner, "ls", archive_filepath)
         assert archive_filepath.read_bytes() == before
+
+
+class TestUnsafeNamesOnTheCommandLine:
+    """Names a ZIP must not hold are refused with a usage error, not a crash."""
+
+    def test_put_of_an_unsafe_name(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "w.zip"
+        _run(runner, "create", archive_filepath)
+        for path in ["//", "^", "$"]:
+            result = runner.invoke(cli, ["put", f"{archive_filepath}:{path}", "-"], input="x")
+            assert result.exit_code == int(ExitCode.USAGE), (path, result.output)
+            assert isinstance(result.exception, SystemExit), (path, result.exception)
+        with zipfile.ZipFile(archive_filepath) as archive:
+            assert archive.namelist() == []
+
+    def test_put_under_a_missing_directory(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "w.zip"
+        _run(runner, "create", archive_filepath)
+        for path in ["^.Evil", "Nope.^.Evil", "Nope.File"]:
+            result = runner.invoke(cli, ["put", f"{archive_filepath}:{path}", "-"], input="x")
+            assert result.exit_code != 0, path
+            # Rendered by the CLI's error boundary, not escaping as a crash.
+            assert isinstance(result.exception, SystemExit), (path, result.exception)
