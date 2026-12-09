@@ -13,7 +13,7 @@ implemented. See ``docs/dev/afs-implementation-plan.md`` for the design
 and ``docs/dev/afs-onwire.md`` for the on-disc format specification.
 """
 
-__version__ = "14.0.3"
+__version__ = "15.0.0"
 
 from oaknut.afs.access import AFS_ACCESS, AFSAccess, AFSAccessConvention
 from oaknut.afs.afs import AFS, AFSNotPresentError

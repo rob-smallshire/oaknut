@@ -27,7 +27,7 @@ from oaknut.econet.aun.discovery import (
 from oaknut.econet.aun.transport import DEFAULT_AUN_PORT, AunTransport
 from oaknut.econet.aun.wire import AunPacket, AunType
 
-__version__ = "14.0.3"
+__version__ = "15.0.0"
 
 __all__ = [
     "AUN_SERVICE_TYPE",
