@@ -15,7 +15,7 @@ into the logical sector image that the oaknut filesystems read.
 
 from __future__ import annotations
 
-__version__ = "14.0.2"
+__version__ = "14.0.3"
 
 from oaknut.hfe.build import (
     TRACK_SAMPLES_300RPM_250KBPS,

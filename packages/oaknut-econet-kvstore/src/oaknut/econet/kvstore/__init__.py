@@ -11,7 +11,7 @@ from __future__ import annotations
 from oaknut.econet.kvstore.client import KvClient
 from oaknut.econet.kvstore.server import KvServer
 
-__version__ = "14.0.2"
+__version__ = "14.0.3"
 
 __all__ = [
     "KvClient",

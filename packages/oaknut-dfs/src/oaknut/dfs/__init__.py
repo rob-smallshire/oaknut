@@ -21,7 +21,7 @@ from oaknut.dfs.formats import (
 
 Version = namedtuple("Version", ["major", "minor", "patch"])
 
-__version__ = "14.0.2"
+__version__ = "14.0.3"
 __version_info__ = Version(*(__version__.split(".")))
 
 __all__ = [

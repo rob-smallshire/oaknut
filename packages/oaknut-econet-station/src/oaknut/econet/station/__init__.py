@@ -23,7 +23,7 @@ from oaknut.econet.station.config import (
 from oaknut.econet.station.host import Station
 from oaknut.econet.station.service import Service
 
-__version__ = "14.0.2"
+__version__ = "14.0.3"
 
 __all__ = [
     "Service",
