@@ -162,10 +162,50 @@ the filetype survives the trip out:
 .. cli-example:: browse_zip
    :section: get
 
-The mount is read-only: ``disc put`` / ``rm`` / ``mv`` into a ZIP are not
-supported. The metadata recovery itself — SparkFS extras, bundled
-``.inf`` sidecars, and filename encoding — belongs to the ``oaknut-zip``
+Paths into an archive are RISC OS paths, as SparkFS shows them: ``$`` at
+the root, ``.`` between directories, and a member's ``.`` written as
+``/`` — ``Docs/read.me`` is ``$.Docs.read/me``. The ``$.`` may be left
+off. The metadata recovery itself — SparkFS extras, bundled ``.inf``
+sidecars, and filename encoding — belongs to the ``oaknut-zip``
 package, which the ZIP filesystem wraps.
+
+
+.. _assemble-riscos-zip:
+
+Assemble a RISC OS ZIP archive from disc images
+-----------------------------------------------
+
+A ZIP archive can be written as well as read, which makes it a way to
+carry BBC Micro files to a RISC OS machine with their load and exec
+addresses intact. ``disc`` writes every member with the SparkFS extra
+field that RISC OS archivers — SparkFS, SparkPlug and the RISC OS
+Info-ZIP — read back when they unpack, so the files arrive on a RISC OS
+disc (or a RISC OS file server's disc) as they left the floppy.
+
+``disc create`` makes an empty archive from the ``.zip`` extension
+alone, and ``disc gather`` copies each source image into its own
+directory, exactly as it does onto an ADFS hard disc:
+
+.. cli-example:: assemble_riscos_zip
+   :section: gather
+
+Listed through the ``addresses`` lens, the BBC load and exec addresses
+are untouched:
+
+.. cli-example:: assemble_riscos_zip
+   :section: addresses
+
+``disc cp``, ``put``, ``mkdir``, ``mv``, ``rm`` and ``chmod`` work on an
+archive too. Each command saves the whole archive afresh when it
+finishes, and saves nothing if it fails. Members already in an archive
+are written back in the same form, so ``.inf`` sidecars and ``,xxx``
+suffixes become extra fields.
+
+An I/O-processor address such as ``&FFFF0E00`` has its top twelve bits
+set, so RISC OS displays the file as though it were typed (``&F0E``)
+and dated. The addresses themselves are stored unchanged; a copy made
+with the Filer's *Stamp* option, or a re-save on the RISC OS machine,
+would replace them with a real filetype and date.
 
 
 .. _gather-many-discs:

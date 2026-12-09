@@ -29,6 +29,7 @@ from .models import (
 )
 from .parsing import (
     build_inf_index,
+    build_sparkfs_extra,
     parse_sparkfs_extra,
     resolve_metadata,
 )
@@ -52,6 +53,7 @@ __all__ = [
     "TOTAL_KEY",
     "archive_info",
     "build_inf_index",
+    "build_sparkfs_extra",
     "extract_archive",
     "extract_member",
     "list_archive",

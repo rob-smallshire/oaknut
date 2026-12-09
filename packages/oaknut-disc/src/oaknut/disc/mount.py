@@ -15,6 +15,7 @@ added when the mutating commands are migrated.
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,7 @@ from oaknut.filesystem import (
     Mount,
     Partition,
     Rejection,
+    RewritesImage,
     Volume,
     create_filesystem,
     geometry_from_cfg,
@@ -88,7 +90,17 @@ class ResolvedMount:
             return (Volume("", 0),)
         return tuple(create_filesystem(self.filesystem).volumes(self.geometry))
 
-    def close(self) -> None:
+    def close(self, *, save: bool = True) -> None:
+        """Release the mount and its reader, saving a rewritten image.
+
+        A mount that saves by rewriting its whole image (see
+        :class:`~oaknut.filesystem.RewritesImage`) has its new image
+        written over the file once everything is closed — unless *save*
+        is false, as when the command failed part-way.
+        """
+        rewritten = None
+        if save and self._reader is not None and isinstance(self.mount, RewritesImage):
+            rewritten = self.mount.rewritten_image()
         # Order matters: the mount borrows a memoryview over the reader's
         # backing store, so it must release that borrow (close the mount)
         # before the reader closes the mmap — an mmap cannot close while a
@@ -98,12 +110,29 @@ class ResolvedMount:
             mount_close()
         if self._reader is not None:
             self._reader.close()
+        if rewritten is not None:
+            _replace_file(self.image, rewritten)
 
     def __enter__(self) -> "ResolvedMount":
         return self
 
-    def __exit__(self, *exc_info) -> None:
-        self.close()
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close(save=exc_type is None)
+
+
+def _replace_file(filepath: Path, data: bytes) -> None:
+    """Write *data* over *filepath* atomically.
+
+    The bytes go to a temporary file beside it, which then replaces the
+    original in one step, so an interrupted write never leaves a
+    truncated image.
+    """
+    temporary_filepath = filepath.with_name(f".{filepath.name}.tmp")
+    try:
+        temporary_filepath.write_bytes(data)
+        os.replace(temporary_filepath, filepath)
+    finally:
+        temporary_filepath.unlink(missing_ok=True)
 
 
 def _addressed_volume(filesystem, geometry, surface: int, designated_path: str, in_path: str):

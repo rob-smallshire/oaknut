@@ -47,6 +47,8 @@ single source in isolation rather than the resolved result.
 
 .. autofunction:: oaknut.zip.parse_sparkfs_extra
 
+.. autofunction:: oaknut.zip.build_sparkfs_extra
+
 .. autofunction:: oaknut.zip.build_inf_index
 
 .. autofunction:: oaknut.zip.resolve_metadata

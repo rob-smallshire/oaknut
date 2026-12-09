@@ -182,12 +182,15 @@ class Filesystem(Extension):
     def create(
         self,
         filepath: Path,
-        geometry: Geometry,
+        geometry: Geometry | None,
         *,
         title: str,
         sidecars: tuple[str, ...] = ("dsc",),
     ) -> None:
         """Create a new empty image of this filesystem at *filepath*.
+
+        *geometry* is ``None`` only for a filesystem with no geometry
+        grammar (an archive).
 
         *sidecars* names the geometry sidecars to write beside a hard-disc
         image (``"dsc"`` and/or ``"cfg"``); filesystems without hard-disc

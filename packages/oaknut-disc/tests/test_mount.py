@@ -107,6 +107,72 @@ class TestWritableMount:
         assert mapping.closed, "writable mmap leaked: still open after close()"
 
 
+class _RewritingMount:
+    """A stand-in mount that saves by handing back a whole new image."""
+
+    def __init__(self, image: bytes | None):
+        self._image = image
+        self.closed = False
+
+    def rewritten_image(self) -> bytes | None:
+        return self._image
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _Reader:
+    def __init__(self):
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _resolved(mount, image_filepath, reader=None) -> ResolvedMount:
+    return ResolvedMount(mount, "$", "stub", "stub", image_filepath, _reader=reader or _Reader())
+
+
+class TestRewrittenImage:
+    """A mount whose image changes size (a ZIP) saves by rewriting the file."""
+
+    def test_capability_is_recognised(self):
+        from oaknut.filesystem import RewritesImage
+
+        assert isinstance(_RewritingMount(b""), RewritesImage)
+
+    def test_close_writes_the_new_image(self, tmp_path):
+        image_filepath = tmp_path / "image.bin"
+        image_filepath.write_bytes(b"old")
+        mount = _RewritingMount(b"brand new and longer")
+        reader = _Reader()
+        _resolved(mount, image_filepath, reader).close()
+        assert image_filepath.read_bytes() == b"brand new and longer"
+        assert mount.closed and reader.closed
+
+    def test_unchanged_mount_leaves_the_file_alone(self, tmp_path):
+        image_filepath = tmp_path / "image.bin"
+        image_filepath.write_bytes(b"old")
+        _resolved(_RewritingMount(None), image_filepath).close()
+        assert image_filepath.read_bytes() == b"old"
+
+    def test_failed_command_writes_nothing(self, tmp_path):
+        # Leaving the context on an exception keeps the image as it was, so
+        # a command that fails part-way does not save a half-made archive.
+        image_filepath = tmp_path / "image.bin"
+        image_filepath.write_bytes(b"old")
+        with pytest.raises(RuntimeError):
+            with _resolved(_RewritingMount(b"partial"), image_filepath):
+                raise RuntimeError("failed part-way")
+        assert image_filepath.read_bytes() == b"old"
+
+    def test_no_temporary_file_is_left_behind(self, tmp_path):
+        image_filepath = tmp_path / "image.bin"
+        image_filepath.write_bytes(b"old")
+        _resolved(_RewritingMount(b"new"), image_filepath).close()
+        assert [p.name for p in tmp_path.iterdir()] == ["image.bin"]
+
+
 @pytest.fixture
 def dsd_two_sides_filepath(tmp_path):
     """A double-sided DFS image with distinct content on each side."""
