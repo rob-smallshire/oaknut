@@ -45,6 +45,8 @@ The filesystem exception hierarchy. Each inherits from
 
 .. autoexception:: oaknut.file.InvalidAddressError
 
+.. autoexception:: oaknut.file.UnsafeHostFilenameError
+
 
 Load and execution addresses
 ----------------------------

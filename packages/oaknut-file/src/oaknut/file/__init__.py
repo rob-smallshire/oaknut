@@ -32,6 +32,7 @@ from oaknut.file.exceptions import (
     FSError,
     InvalidAddressError,
     TitleNotSupportedError,
+    UnsafeHostFilenameError,
 )
 from oaknut.file.filename_encoding import (
     build_filename_suffix,
@@ -100,6 +101,7 @@ __all__ = [
     "FilesystemClosedError",
     "InvalidAddressError",
     "TitleNotSupportedError",
+    "UnsafeHostFilenameError",
     "parse_address",
     "MetaFormat",
     "SOURCE_DIR",
