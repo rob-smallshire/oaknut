@@ -36,6 +36,8 @@ dependencies = [
     "oaknut-afs[cli]>=10.0",
     "oaknut-romfs[cli]>=13.5",
     "oaknut-hfe[cli]>=13.5",
+    # Writing archives (disc create shelf.zip) arrived in 14.0.
+    "oaknut-zip>=14.0",
     "click>=8.1.7",
     "rich>=13.0",
     "asyoulikeit>=1.5.1",
