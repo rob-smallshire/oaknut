@@ -150,7 +150,9 @@ class _Node:
     @property
     def path(self) -> str:
         if self.parent is None:
-            return "$"
+            return ""
+        if self.parent.parent is None:
+            return self.name
         return f"{self.parent.path}.{self.name}"
 
     @property
@@ -197,11 +199,13 @@ class _Node:
 class _ZipMount(AcornWildcards):
     """A :class:`~oaknut.filesystem.Mount` over a ZIP archive, seen as RISC OS sees it.
 
-    Paths are RISC OS paths: a ``$`` root, ``.`` between directories, and
-    a member's ``.`` shown as ``/`` (``Docs/ReadMe.txt`` is
-    ``$.Docs.ReadMe/txt``). A filename-encoded suffix such as ``,ff9`` is
-    stripped from the name it addresses. The ``$.`` may be left off, and
-    names match ignoring case. The flat ZIP namespace is presented as a
+    Paths are RISC OS paths, as RISC OS presents those inside an image
+    file: the archive itself is the top-level directory, with no root name
+    of its own (the root path is empty, and member paths are relative),
+    ``.`` between directories, and a member's ``.`` shown as ``/``
+    (``Docs/ReadMe.txt`` is ``Docs.ReadMe/txt``). A ``$`` is an ordinary
+    name. A filename-encoded suffix such as ``,ff9`` is stripped from the
+    name it addresses, and names match ignoring case. The flat ZIP namespace is presented as a
     directory tree, synthesising directories the archive does not store
     explicitly.
 
@@ -217,7 +221,7 @@ class _ZipMount(AcornWildcards):
         self._archive = archive
         self._writable = writable
         self._changed = False
-        self._root = _Node(name="$", is_dir=True)
+        self._root = _Node(name="", is_dir=True)
         self._build()
 
     def _build(self) -> None:
@@ -260,11 +264,9 @@ class _ZipMount(AcornWildcards):
 
     @staticmethod
     def _components(path: str) -> list[str]:
-        """Split a RISC OS *path* into its names, the root ``$`` dropped."""
-        if path in ("", "$"):
+        """Split a RISC OS *path*, relative to the archive, into its names."""
+        if not path:
             return []
-        if path.startswith("$."):
-            path = path[2:]
         return path.split(".")
 
     def _find(self, path: str) -> _Node | None:
@@ -308,14 +310,14 @@ class _ZipMount(AcornWildcards):
     # -- Mount --
 
     def path_root(self) -> str:
-        return "$"
+        return ""
 
     def stat(self, path: str) -> Entry:
         return self._node(path).entry()
 
     def join(self, parent: str, name: str) -> str:
-        if parent in ("", "$"):
-            return f"$.{name}"
+        if not parent:
+            return name
         return f"{parent}.{name}"
 
     def iter_entries(self, path: str) -> Iterable[Entry]:

@@ -101,23 +101,23 @@ class TestCapabilities:
         with reader_for(archive_filepath) as reader:
             mount = create_filesystem("zip").open(reader)
             with pytest.raises(ReadOnlyFilesystemError):
-                mount.write_bytes("$.X", b"x")
+                mount.write_bytes("X", b"x")
             with pytest.raises(ReadOnlyFilesystemError):
-                mount.make_directory("$.D")
+                mount.make_directory("D")
 
 
 class TestWriteFiles:
     def test_written_file_reads_back_with_its_metadata(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
-        mount.write_bytes("$.ELITE", b"game")
+        mount.write_bytes("ELITE", b"game")
         mount.set_acorn_meta(
-            "$.ELITE", AcornMeta(load_address=0xFFFF1900, exec_address=0xFFFF8023, access=0x0B)
+            "ELITE", AcornMeta(load_address=0xFFFF1900, exec_address=0xFFFF8023, access=0x0B)
         )
         _save(archive_filepath, mount, reader)
 
         reopened = _reopen(archive_filepath)
-        assert reopened.read_bytes("$.ELITE") == b"game"
-        meta = reopened.acorn_meta("$.ELITE")
+        assert reopened.read_bytes("ELITE") == b"game"
+        meta = reopened.acorn_meta("ELITE")
         assert (meta.load_address, meta.exec_address, meta.access) == (
             0xFFFF1900,
             0xFFFF8023,
@@ -126,10 +126,10 @@ class TestWriteFiles:
 
     def test_archive_is_written_as_risc_os_writes_it(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
-        mount.make_directory("$.Games")
-        mount.write_bytes("$.Games.read/me", b"hello")
+        mount.make_directory("Games")
+        mount.write_bytes("Games.read/me", b"hello")
         mount.set_acorn_meta(
-            "$.Games.read/me", AcornMeta(load_address=0x1900, exec_address=0x8023, access=0x03)
+            "Games.read/me", AcornMeta(load_address=0x1900, exec_address=0x8023, access=0x03)
         )
         _save(archive_filepath, mount, reader)
 
@@ -152,22 +152,22 @@ class TestWriteFiles:
         reader, mount = _open_writable(archive_filepath)
         try:
             before = datetime.now().replace(microsecond=0)
-            mount.write_bytes("$.NEW", b"x")
-            assert mount.filetype("$.NEW") == 0xFFD
-            assert mount.datestamp("$.NEW") >= before
-            assert mount.acorn_meta("$.NEW").access == 0x13
+            mount.write_bytes("NEW", b"x")
+            assert mount.filetype("NEW") == 0xFFD
+            assert mount.datestamp("NEW") >= before
+            assert mount.acorn_meta("NEW").access == 0x13
         finally:
             reader.close()
 
     def test_overwriting_keeps_metadata(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.write_bytes("$.F", b"one")
-            mount.set_acorn_meta("$.F", AcornMeta(load_address=0x1900, exec_address=0x1900))
-            mount.write_bytes("$.F", b"two")
-            assert mount.read_bytes("$.F") == b"two"
-            assert mount.stat("$.F").length == 3
-            assert mount.acorn_meta("$.F").load_address == 0x1900
+            mount.write_bytes("F", b"one")
+            mount.set_acorn_meta("F", AcornMeta(load_address=0x1900, exec_address=0x1900))
+            mount.write_bytes("F", b"two")
+            assert mount.read_bytes("F") == b"two"
+            assert mount.stat("F").length == 3
+            assert mount.acorn_meta("F").load_address == 0x1900
         finally:
             reader.close()
 
@@ -175,7 +175,7 @@ class TestWriteFiles:
         reader, mount = _open_writable(archive_filepath)
         try:
             with pytest.raises(FileNotFoundError):
-                mount.write_bytes("$.Nowhere.F", b"x")
+                mount.write_bytes("Nowhere.F", b"x")
         finally:
             reader.close()
 
@@ -192,19 +192,19 @@ class TestFiletypeAndDatestamp:
     def test_set_filetype_and_datestamp_fold_into_load_exec(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         when = datetime(1999, 12, 31, 23, 59, 58, 120000)
-        mount.write_bytes("$.Sprites", b"s")
-        mount.set_filetype("$.Sprites", 0xFF9)
-        mount.set_datestamp("$.Sprites", when)
+        mount.write_bytes("Sprites", b"s")
+        mount.set_filetype("Sprites", 0xFF9)
+        mount.set_datestamp("Sprites", when)
         _save(archive_filepath, mount, reader)
 
         reopened = _reopen(archive_filepath)
-        assert reopened.filetype("$.Sprites") == 0xFF9
-        assert reopened.datestamp("$.Sprites") == when
+        assert reopened.filetype("Sprites") == 0xFF9
+        assert reopened.datestamp("Sprites") == when
 
     def test_zip_header_time_follows_the_datestamp(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
-        mount.write_bytes("$.Sprites", b"s")
-        mount.set_datestamp("$.Sprites", datetime(1999, 12, 31, 23, 59, 58))
+        mount.write_bytes("Sprites", b"s")
+        mount.set_datestamp("Sprites", datetime(1999, 12, 31, 23, 59, 58))
         _save(archive_filepath, mount, reader)
         with zipfile.ZipFile(archive_filepath) as archive:
             assert archive.getinfo("Sprites").date_time == (1999, 12, 31, 23, 59, 58)
@@ -212,12 +212,12 @@ class TestFiletypeAndDatestamp:
     def test_bbc_addresses_have_no_datestamp(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.write_bytes("$.ELITE", b"x")
+            mount.write_bytes("ELITE", b"x")
             mount.set_acorn_meta(
-                "$.ELITE", AcornMeta(load_address=0x1900, exec_address=0x8023, access=0x03)
+                "ELITE", AcornMeta(load_address=0x1900, exec_address=0x8023, access=0x03)
             )
-            assert mount.datestamp("$.ELITE") is None
-            assert mount.filetype("$.ELITE") is None
+            assert mount.datestamp("ELITE") is None
+            assert mount.filetype("ELITE") is None
         finally:
             reader.close()
 
@@ -226,8 +226,8 @@ class TestDirectories:
     def test_make_directory_with_parents(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.make_directory("$.A.B", parents=True)
-            assert mount.stat("$.A.B").is_dir
+            mount.make_directory("A.B", parents=True)
+            assert mount.stat("A.B").is_dir
         finally:
             reader.close()
 
@@ -235,33 +235,33 @@ class TestDirectories:
         reader, mount = _open_writable(archive_filepath)
         try:
             with pytest.raises(FileNotFoundError):
-                mount.make_directory("$.A.B")
+                mount.make_directory("A.B")
         finally:
             reader.close()
 
     def test_existing_directory_needs_exist_ok(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.make_directory("$.A")
-            mount.make_directory("$.A", exist_ok=True)
+            mount.make_directory("A")
+            mount.make_directory("A", exist_ok=True)
             with pytest.raises(FilesystemError):
-                mount.make_directory("$.A")
+                mount.make_directory("A")
         finally:
             reader.close()
 
     def test_directory_datestamp_is_kept(self, archive_filepath):
         when = datetime(2001, 2, 3, 4, 5, 6)
         reader, mount = _open_writable(archive_filepath)
-        mount.make_directory("$.A", datestamp=when)
+        mount.make_directory("A", datestamp=when)
         _save(archive_filepath, mount, reader)
-        assert _reopen(archive_filepath).datestamp("$.A") == when
+        assert _reopen(archive_filepath).datestamp("A") == when
 
     def test_title_is_refused(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
             with pytest.raises(TitleNotSupportedError):
-                mount.make_directory("$.A", title="Nope")
-            assert not mount.exists("$.A")
+                mount.make_directory("A", title="Nope")
+            assert not mount.exists("A")
         finally:
             reader.close()
 
@@ -269,56 +269,56 @@ class TestDirectories:
 class TestRemoveAndRename:
     def test_remove_file(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
-        mount.write_bytes("$.F", b"x")
-        mount.write_bytes("$.G", b"y")
-        mount.remove("$.F")
+        mount.write_bytes("F", b"x")
+        mount.write_bytes("G", b"y")
+        mount.remove("F")
         _save(archive_filepath, mount, reader)
         reopened = _reopen(archive_filepath)
-        assert not reopened.exists("$.F")
-        assert reopened.exists("$.G")
+        assert not reopened.exists("F")
+        assert reopened.exists("G")
 
     def test_locked_file_needs_force(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.write_bytes("$.F", b"x")
-            mount.set_acorn_meta("$.F", AcornMeta(access=0x0B))
+            mount.write_bytes("F", b"x")
+            mount.set_acorn_meta("F", AcornMeta(access=0x0B))
             with pytest.raises(FilesystemError):
-                mount.remove("$.F")
-            mount.remove("$.F", force=True)
-            assert not mount.exists("$.F")
+                mount.remove("F")
+            mount.remove("F", force=True)
+            assert not mount.exists("F")
         finally:
             reader.close()
 
     def test_non_empty_directory_is_not_removed(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.make_directory("$.D")
-            mount.write_bytes("$.D.F", b"x")
+            mount.make_directory("D")
+            mount.write_bytes("D.F", b"x")
             with pytest.raises(FilesystemError):
-                mount.remove("$.D")
-            mount.remove("$.D.F")
-            mount.remove("$.D")
-            assert not mount.exists("$.D")
+                mount.remove("D")
+            mount.remove("D.F")
+            mount.remove("D")
+            assert not mount.exists("D")
         finally:
             reader.close()
 
     def test_rename_moves_between_directories(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
-        mount.make_directory("$.D")
-        mount.write_bytes("$.F", b"x")
-        mount.rename("$.F", "$.D.G")
+        mount.make_directory("D")
+        mount.write_bytes("F", b"x")
+        mount.rename("F", "D.G")
         _save(archive_filepath, mount, reader)
         reopened = _reopen(archive_filepath)
-        assert not reopened.exists("$.F")
-        assert reopened.read_bytes("$.D.G") == b"x"
+        assert not reopened.exists("F")
+        assert reopened.read_bytes("D.G") == b"x"
 
     def test_rename_onto_an_existing_name_fails(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            mount.write_bytes("$.F", b"x")
-            mount.write_bytes("$.G", b"y")
+            mount.write_bytes("F", b"x")
+            mount.write_bytes("G", b"y")
             with pytest.raises(FilesystemError):
-                mount.rename("$.F", "$.G")
+                mount.rename("F", "G")
         finally:
             reader.close()
 
@@ -332,15 +332,15 @@ class TestEditingAnExistingArchive:
             archive.writestr("Docs/ReadMe,fff", b"hello")  # filetype from the suffix
             archive.writestr("plain.txt", b"no metadata")
         reader, mount = _open_writable(archive_filepath)
-        mount.write_bytes("$.Added", b"new")
+        mount.write_bytes("Added", b"new")
         _save(archive_filepath, mount, reader)
 
         reopened = _reopen(archive_filepath)
-        assert reopened.read_bytes("$.Docs.ReadMe") == b"hello"
-        assert reopened.filetype("$.Docs.ReadMe") == 0xFFF
-        assert reopened.read_bytes("$.plain/txt") == b"no metadata"
-        assert reopened.acorn_meta("$.plain/txt").load_address is None
-        assert reopened.read_bytes("$.Added") == b"new"
+        assert reopened.read_bytes("Docs.ReadMe") == b"hello"
+        assert reopened.filetype("Docs.ReadMe") == 0xFFF
+        assert reopened.read_bytes("plain/txt") == b"no metadata"
+        assert reopened.acorn_meta("plain/txt").load_address is None
+        assert reopened.read_bytes("Added") == b"new"
         with zipfile.ZipFile(archive_filepath) as archive:
             # The suffixed name is replaced by the ARC0 field; a member with
             # no Acorn metadata stays plain.
@@ -353,7 +353,7 @@ class TestEditingAnExistingArchive:
             archive.comment = b"kept"
             archive.writestr("A", b"a")
         reader, mount = _open_writable(archive_filepath)
-        mount.write_bytes("$.B", b"b")
+        mount.write_bytes("B", b"b")
         _save(archive_filepath, mount, reader)
         with zipfile.ZipFile(archive_filepath) as archive:
             assert archive.comment == b"kept"

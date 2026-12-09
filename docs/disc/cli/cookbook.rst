@@ -162,10 +162,10 @@ the filetype survives the trip out:
 .. cli-example:: browse_zip
    :section: get
 
-Paths into an archive are RISC OS paths, as SparkFS shows them: ``$`` at
-the root, ``.`` between directories, and a member's ``.`` written as
-``/`` — ``Docs/read.me`` is ``$.Docs.read/me``. The ``$.`` may be left
-off. The metadata recovery itself — SparkFS extras, bundled ``.inf``
+Paths into an archive are RISC OS paths, as RISC OS shows the inside of
+an image file: relative to the archive, which has no root name of its
+own, with ``.`` between directories and a member's ``.`` written as
+``/``, so ``Docs/read.me`` is ``Docs.read/me``. The metadata recovery itself — SparkFS extras, bundled ``.inf``
 sidecars, and filename encoding — belongs to the ``oaknut-zip``
 package, which the ZIP filesystem wraps.
 

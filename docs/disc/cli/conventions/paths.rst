@@ -10,7 +10,7 @@ Paths and compound paths
 - ``OUTER_PATH`` — a host-OS path to a disc image file
   (``games.ssd``, ``/var/discs/scsi0.dat``, ``C:\\Discs\\hd.dat``).
 - ``INNER_PATH`` — a path *inside* the image, in whatever syntax the
-  filesystem uses (``$.DIR.FILE`` on DFS / ADFS / AFS, ``Docs/Readme``
+  filesystem uses (``$.DIR.FILE`` on DFS / ADFS / AFS, ``Docs.Readme``
   on a ZIP, ``afs:$.Library`` for the AFS partition on a combined
   disc). May carry a partition selector.
 - ``COMPOUND_PATH`` — the two joined with a colon:
