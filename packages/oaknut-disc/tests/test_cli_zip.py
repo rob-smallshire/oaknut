@@ -161,6 +161,44 @@ class TestWriteZip:
             assert {"one/A", "two/B"} <= set(archive.namelist())
         assert _sparkfs(archive_filepath, "two/B")[:2] == (0x2000, 0x2000)
 
+    def test_gather_keeps_both_sides_of_a_double_sided_disc(self, runner: CliRunner, tmp_path):
+        game = _bbc_disc(
+            runner,
+            tmp_path,
+            "game.dsd",
+            {":0.$.FRONT": (0x1900, 0x8023), ":2.$.BACK": (0x3000, 0x3000)},
+        )
+        archive_filepath = tmp_path / "shelf.zip"
+        _run(runner, "create", archive_filepath)
+        _run(runner, "gather", archive_filepath, game)
+        with zipfile.ZipFile(archive_filepath) as archive:
+            assert {"game/0/FRONT", "game/2/BACK"} <= set(archive.namelist())
+        assert _sparkfs(archive_filepath, "game/0/FRONT")[:2] == (0x1900, 0x8023)
+        assert _sparkfs(archive_filepath, "game/2/BACK")[:2] == (0x3000, 0x3000)
+
+    def test_gather_one_side_of_a_double_sided_disc(self, runner: CliRunner, tmp_path):
+        game = _bbc_disc(
+            runner,
+            tmp_path,
+            "game.dsd",
+            {":0.$.FRONT": (0x1900, 0x8023), ":2.$.BACK": (0x3000, 0x3000)},
+        )
+        archive_filepath = tmp_path / "shelf.zip"
+        _run(runner, "create", archive_filepath)
+        _run(runner, "gather", archive_filepath, f"{game}::2")
+        with zipfile.ZipFile(archive_filepath) as archive:
+            names = set(archive.namelist())
+        assert "game/BACK" in names
+        assert not any("FRONT" in name for name in names)
+
+    def test_find_on_an_archive_emits_riscos_paths(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "shelf.zip"
+        _run(runner, "create", archive_filepath)
+        _run(runner, "mkdir", f"{archive_filepath}:$.Docs")
+        _run(runner, "put", f"{archive_filepath}:$.Docs.Readme", "-", input="x")
+        result = _run(runner, "find", f"{archive_filepath}:Readme", "--as", "tsv")
+        assert "$.Docs.Readme" in result.output
+
     def test_mkdir_mv_rm(self, runner: CliRunner, tmp_path):
         archive_filepath = tmp_path / "edit.zip"
         _run(runner, "create", archive_filepath)

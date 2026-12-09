@@ -189,6 +189,10 @@ directory, exactly as it does onto an ADFS hard disc:
 .. cli-example:: assemble_riscos_zip
    :section: gather
 
+Each side of a double-sided ``.dsd`` source goes into its own
+subdirectory, named by its drive (``Game.0`` and ``Game.2``); naming a
+side (``game.dsd::2``) gathers that side alone.
+
 Listed through the ``addresses`` lens, the BBC load and exec addresses
 are untouched:
 

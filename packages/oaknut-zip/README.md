@@ -53,8 +53,12 @@ images into one archive, each image in its own directory:
 
 ```
 disc create shelf.zip
-disc gather shelf.zip discs/*.ssd
+disc gather shelf.zip discs/*.ssd discs/*.dsd
 ```
+
+Each side of a double-sided `.dsd` goes into its own subdirectory, named
+by its drive (`Game/0` and `Game/2`); naming a side (`game.dsd::2`)
+gathers that side alone.
 
 `disc cp`, `put`, `mkdir`, `mv`, `rm` and `chmod` work on an archive too.
 

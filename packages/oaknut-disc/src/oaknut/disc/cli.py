@@ -1193,7 +1193,7 @@ def for_each(
       ``sha256sum``, ``xxd`` and other tools that read stdin.
 
     - ``--mode inner-path`` passes the file's in-image path as a string
-      — ``$.HELLO`` on DFS, ``Docs/Readme`` on a ZIP, whatever the
+      — ``$.HELLO`` on DFS, ``$.Docs.Readme`` on a ZIP, whatever the
       filesystem's syntax. For tools that want a path for logging,
       templating, or filtering by name.
 
