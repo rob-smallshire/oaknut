@@ -60,6 +60,20 @@ class NoSuchVolumeError(FilesystemError):
     _exit_code = ExitCode.OS_FILE
 
 
+class VolumeRequiredError(FilesystemError):
+    """A path names no volume of an image that holds several.
+
+    Raised when a double-sided DFS disc has both sides formatted and
+    a command that works on one volume is given a path naming neither
+    (``game.dsd:$.ELITE`` rather than ``game.dsd::0.$.ELITE``). Guessing
+    the first would quietly act on half the disc, so the message offers
+    the addresses of each. The image is fine; the invocation is
+    ambiguous, so this carries the usage exit code.
+    """
+
+    _exit_code = ExitCode.USAGE
+
+
 class VolumeNotFormattedError(FilesystemError):
     """An addressed volume's surface carries no valid filesystem.
 

@@ -34,7 +34,11 @@ from oaknut.filesystem import (
     region_reader,
     survey,
 )
-from oaknut.filesystem.exceptions import GeometryError
+from oaknut.filesystem.exceptions import (
+    GeometryError,
+    VolumeNotFormattedError,
+    VolumeRequiredError,
+)
 
 from .cli_paths import parse_compound_path
 from .console import print_warning
@@ -67,6 +71,10 @@ class ResolvedMount:
     #: The volume the path addressed explicitly (a DFS drive such as
     #: ``:2``), or ``None`` when it named none and the first was opened.
     volume: Volume | None = None
+    #: The volumes this resolution covers: the one the path named, else
+    #: each that is formatted — so a blank back side is left out. A
+    #: whole-image command visits each in turn.
+    covered_volumes: tuple[Volume, ...] = ()
     _reader: object = None
 
     @property
@@ -164,6 +172,7 @@ def resolve_mount(
     force_filesystem: str | None = None,
     force_geometry: str | None = None,
     force_option: str = "--filesystem",
+    whole_image: bool = False,
 ) -> ResolvedMount:
     """Resolve *compound_path* to a mounted partition and in-partition path.
 
@@ -175,6 +184,13 @@ def resolve_mount(
     reach the file; the returned :class:`ResolvedMount` then owns a live
     mapping and must be used as a context manager so it is released. A
     read-only mount holds a private copy, so the reader is closed at once.
+
+    A path into an image of several formatted volumes (a double-sided DFS
+    disc with files on both sides) must name one; otherwise
+    :class:`~oaknut.filesystem.VolumeRequiredError` is raised rather than
+    guessing the first. A *whole_image* caller, which goes on to visit
+    every volume itself (see :attr:`ResolvedMount.volumes`), is given the
+    first volume instead.
     """
     outer_filepath, inner_path = parse_compound_path(compound_path)
     selector, in_path = split_selector(inner_path)
@@ -210,6 +226,7 @@ def resolve_mount(
             volume = _addressed_volume(filesystem, geometry, surface, designated_path, in_path)
             if writable:
                 reader = _grown_to_geometry(reader, outer_filepath, geometry)
+            region_view = reader
             mount = filesystem.open(reader, geometry, surface=surface)
             chosen_name = partition_name = force_filesystem
         else:
@@ -248,6 +265,14 @@ def resolve_mount(
             mount = filesystem.open(region_view, geometry, surface=surface)
             chosen_name = chosen.filesystem
             partition_name = chosen.partition.selector
+        if volume is not None:
+            covered = (volume,)
+        elif geometry is not None:
+            covered = tuple(formatted_volumes(filesystem, region_view, geometry))
+            if len(covered) > 1 and not whole_image:
+                _refuse_unnamed_volume(filesystem, covered, mount, outer_filepath, in_path)
+        else:
+            covered = (Volume("", 0),)
     except BaseException:
         reader.close()
         raise
@@ -263,6 +288,7 @@ def resolve_mount(
             outer_filepath,
             geometry=geometry,
             volume=volume,
+            covered_volumes=covered,
         )
     # A writable mount maps the file live; keep the reader open until the
     # caller closes the ResolvedMount.
@@ -274,7 +300,63 @@ def resolve_mount(
         outer_filepath,
         geometry=geometry,
         volume=volume,
+        covered_volumes=covered,
         _reader=reader,
+    )
+
+
+def formatted_volumes(filesystem, reader, geometry: Geometry) -> list[Volume]:
+    """The volumes at *geometry* that carry a filesystem, in order.
+
+    A double-sided image of a single-sided disc has a blank second side,
+    which is skipped. The first volume is always counted: it is the one a
+    bare path opens, and opening it reports its own problems.
+    """
+    found = []
+    for index, volume in enumerate(filesystem.volumes(geometry)):
+        if index > 0:
+            try:
+                probe = filesystem.open(reader, geometry, surface=volume.surface)
+            except VolumeNotFormattedError:
+                continue
+            probe_close = getattr(probe, "close", None)
+            if callable(probe_close):
+                probe_close()
+        found.append(volume)
+    return found
+
+
+def _root_directory(mount) -> str:
+    """The name a path from the top of *mount* starts with, for messages.
+
+    Usually the root itself (ADFS ``$``). DFS has a nameless root holding
+    the directories ``$``, ``A``, …, so take the directory a root-level
+    name is joined into instead.
+    """
+    root = mount.path_root()
+    if root:
+        return root
+    return mount.join(root, "x").rpartition(".")[0]
+
+
+def _refuse_unnamed_volume(filesystem, volumes, mount, outer_filepath: Path, in_path: str) -> None:
+    """Refuse a path that names none of an image's several *volumes*.
+
+    Raises :class:`~oaknut.filesystem.VolumeRequiredError`, offering both
+    forms of address for each volume: the volume itself, and the path on
+    it.
+    """
+    path = in_path or f"{_root_directory(mount)}…"
+    mount_close = getattr(mount, "close", None)
+    if callable(mount_close):
+        mount_close()
+    outer = str(outer_filepath)
+    noun = filesystem.volume_noun
+    whole = " or ".join(f"{outer}:{filesystem.address(volume)}" for volume in volumes)
+    within = " or ".join(f"{outer}:{filesystem.address(volume, path)}" for volume in volumes)
+    raise VolumeRequiredError(
+        f"{outer} has {len(volumes)} formatted {noun}s; name the {noun}: "
+        f"{whole} for the {noun} itself, or {within} for a path on it"
     )
 
 
@@ -290,22 +372,6 @@ def partition_selectors(outer_filepath: Path) -> list[str]:
     return [host.partition.selector] + [
         c.partition.selector for c in host.contained if c.identified
     ]
-
-
-def partition_volumes(outer_filepath: Path, selector: str | None = None) -> list:
-    """The independently-addressable volumes within a partition.
-
-    Identifies the image, selects the partition (the host by default),
-    and asks its filesystem to enumerate its volumes. A double-sided DFS
-    disc reports two (designated ``:0`` / ``:2``); everything else reports
-    a single, undesignated volume. Used by ``disc stat`` to list each
-    side of a DSD under the designation that addresses it.
-    """
-    candidates = _identify_or_explain(outer_filepath)
-    host = candidates[0]
-    chosen, _region = _select(host, selector)
-    filesystem = create_filesystem(chosen.filesystem)
-    return list(filesystem.volumes(chosen.geometry))
 
 
 def _select(best: Identification, selector: str | None) -> tuple[Identification, Partition | None]:

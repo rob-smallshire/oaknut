@@ -29,7 +29,7 @@ def malformed_dsd(request, runner: CliRunner, tmp_path: Path) -> Path:
     assert runner.invoke(cli, ["create", str(image), "--title", "BOOT"]).exit_code == 0
     host = tmp_path / "payload"
     host.write_bytes(b"x" * 1000)
-    for target in (f"{image}:$.FRONT", f"{image}::2.$.BACK"):
+    for target in (f"{image}::0.$.FRONT", f"{image}::2.$.BACK"):
         result = runner.invoke(cli, ["put", target, str(host), "--meta-format", "none"])
         assert result.exit_code == 0, result.output
     raw = bytearray(image.read_bytes())
@@ -47,7 +47,7 @@ def _names(output: str) -> set[str]:
 
 class TestRecognised:
     def test_side_0_lists_without_forcing(self, runner, malformed_dsd):
-        result = runner.invoke(cli, ["ls", "--as", "tsv", f"{malformed_dsd}:$"])
+        result = runner.invoke(cli, ["ls", "--as", "tsv", f"{malformed_dsd}::0.$"])
         assert result.exit_code == 0, result.output
         assert "FRONT" in _names(result.output)
 
@@ -107,7 +107,7 @@ def test_validate_skips_a_blank_second_side_and_still_reports_the_first(runner, 
     assert runner.invoke(cli, ["create", str(image), "--title", "SYS"]).exit_code == 0
     host = tmp_path / "payload"
     host.write_bytes(b"x" * 1000)
-    runner.invoke(cli, ["put", f"{image}:$.FRONT", str(host), "--meta-format", "none"])
+    runner.invoke(cli, ["put", f"{image}::0.$.FRONT", str(host), "--meta-format", "none"])
     raw = bytearray(image.read_bytes())
     raw[0x106], raw[0x107] = 0x36, 0x40
     raw[_SIDE_1_CATALOGUE : _SIDE_1_CATALOGUE + 512] = bytes(512)

@@ -28,7 +28,7 @@ def malformed_dsd(request, runner: CliRunner, tmp_path: Path) -> Path:
     assert runner.invoke(cli, ["create", str(image), "--title", "BOOT"]).exit_code == 0
     host = tmp_path / "payload"
     host.write_bytes(b"x" * 1000)
-    for target in (f"{image}:$.FRONT", f"{image}::2.$.BACK"):
+    for target in (f"{image}::0.$.FRONT", f"{image}::2.$.BACK"):
         assert (
             runner.invoke(cli, ["put", target, str(host), "--meta-format", "none"]).exit_code == 0
         )
@@ -70,7 +70,7 @@ class TestRepair:
 
     def test_keeps_the_files(self, runner, malformed_dsd):
         runner.invoke(cli, ["repair", str(malformed_dsd)])
-        assert runner.invoke(cli, ["cat", f"{malformed_dsd}:$.FRONT"]).output == "x" * 1000
+        assert runner.invoke(cli, ["cat", f"{malformed_dsd}::0.$.FRONT"]).output == "x" * 1000
         assert runner.invoke(cli, ["cat", f"{malformed_dsd}::2.$.BACK"]).output == "x" * 1000
 
     def test_dry_run_reports_without_writing(self, runner, malformed_dsd):

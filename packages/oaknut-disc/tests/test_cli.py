@@ -2197,11 +2197,11 @@ class TestCpStorageOrder:
 
         combined = tmp_path / "combined.dsd"
         assert runner.invoke(cli, ["create", str(combined)]).exit_code == 0
-        assert runner.invoke(cli, ["cp", "-r", f"{drive0}:*", str(combined)]).exit_code == 0
+        assert runner.invoke(cli, ["cp", "-r", f"{drive0}:*", f"{combined}::0."]).exit_code == 0
         assert runner.invoke(cli, ["cp", "-r", f"{drive2}:*", f"{combined}::2."]).exit_code == 0
 
         # Each drive of the combined DSD matches its source SSD, file for file.
-        assert self._cli_storage_order(runner, str(combined)) == self._cli_storage_order(
+        assert self._cli_storage_order(runner, f"{combined}::0") == self._cli_storage_order(
             runner, str(drive0)
         )
         assert self._cli_storage_order(runner, f"{combined}::2.") == self._cli_storage_order(

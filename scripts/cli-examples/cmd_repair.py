@@ -32,7 +32,7 @@ with in_tmp_dir():
     # Prepared in advance: a two-sided installation disc.
     Path("installer").write_bytes(b"*RUN Install\r")
     silent("disc create install.dsd --title Install")
-    silent("disc put 'install.dsd:$.!Boot' installer")
+    silent("disc put 'install.dsd::0.$.!Boot' installer")
     silent("disc put 'install.dsd::2.$.Extras' installer")
     _malform(Path("install.dsd"))
 

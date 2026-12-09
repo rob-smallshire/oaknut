@@ -125,11 +125,63 @@ def dsd_two_sides_filepath(tmp_path):
 class TestResolveMountDriveSide:
     """Addressing the second side of a DSD with native Acorn drive syntax."""
 
-    def test_bare_path_is_drive_zero(self, dsd_two_sides_filepath):
-        resolved = resolve_mount(f"{dsd_two_sides_filepath}:$.FRONTF")
-        assert resolved.path == "$.FRONTF"
-        assert resolved.mount.read_bytes("$.FRONTF") == b"front side file"
+    def test_bare_path_on_two_sided_disc_names_no_side(self, dsd_two_sides_filepath):
+        # Both sides are formatted, so a path naming neither is ambiguous:
+        # refuse rather than guess drive 0, offering both forms of address.
+        from oaknut.filesystem import VolumeRequiredError
+
+        with pytest.raises(VolumeRequiredError) as exc:
+            resolve_mount(f"{dsd_two_sides_filepath}:$.FRONTF")
+        message = str(exc.value)
+        name = dsd_two_sides_filepath.name
+        for form in (f"{name}::0", f"{name}::2", f"{name}::0.$.FRONTF", f"{name}::2.$.FRONTF"):
+            assert form in message, form
+
+    def test_no_path_suggests_a_path_on_each_side(self, dsd_two_sides_filepath):
+        from oaknut.filesystem import VolumeRequiredError
+
+        with pytest.raises(VolumeRequiredError) as exc:
+            resolve_mount(str(dsd_two_sides_filepath))
+        name = dsd_two_sides_filepath.name
+        assert f"{name}::0.$…" in str(exc.value)
+        assert f"{name}::2.$…" in str(exc.value)
+
+    def test_volume_required_is_a_usage_error(self, dsd_two_sides_filepath):
+        from oaknut.exception import ExitCode
+        from oaknut.filesystem import VolumeRequiredError
+
+        with pytest.raises(VolumeRequiredError) as exc:
+            resolve_mount(str(dsd_two_sides_filepath))
+        assert exc.value.exit_code == ExitCode.USAGE
+
+    def test_whole_image_caller_opens_the_first_side(self, dsd_two_sides_filepath):
+        # A command that goes on to visit every side itself asks for the
+        # image as a whole and is given the first side to start from.
+        resolved = resolve_mount(str(dsd_two_sides_filepath), whole_image=True)
+        assert resolved.volume is None
         assert resolved.mount.title == "FRONT"
+        assert [volume.designation for volume in resolved.volumes] == [":0", ":2"]
+
+    def test_bare_drive_names_the_side(self, dsd_two_sides_filepath):
+        resolved = resolve_mount(f"{dsd_two_sides_filepath}::2")
+        assert resolved.path == ""
+        assert resolved.mount.title == "REAR"
+
+    def test_blank_second_side_needs_no_designation(self, tmp_path):
+        # A double-sided image of a single-sided disc: side 2 was never
+        # formatted, so only one volume exists and a bare path is not
+        # ambiguous.
+        from oaknut.dfs import ACORN_DFS_80T_DOUBLE_SIDED_INTERLEAVED as DS
+        from oaknut.dfs import DFS
+
+        filepath = tmp_path / "front-only.dsd"
+        with DFS.create_file(filepath, DS, title="FRONT") as side0:
+            (side0.root / "$.FRONTF").write_bytes(b"front side file")
+        # Blank side 2's catalogue, the first track of the second surface.
+        image = filepath.read_bytes()
+        filepath.write_bytes(image[:2560] + bytes(2560) + image[5120:])
+        resolved = resolve_mount(f"{filepath}:$.FRONTF")
+        assert resolved.mount.read_bytes("$.FRONTF") == b"front side file"
 
     def test_explicit_drive_zero(self, dsd_two_sides_filepath):
         resolved = resolve_mount(f"{dsd_two_sides_filepath}::0.$.FRONTF")
@@ -152,7 +204,7 @@ class TestResolveMountDriveSide:
         # Persisted to side 2, and side 0 is untouched.
         with resolve_mount(f"{dsd_two_sides_filepath}::2.$.NEW2") as r2:
             assert r2.mount.read_bytes("$.NEW2") == b"written to side 2"
-        with resolve_mount(f"{dsd_two_sides_filepath}:$") as r0:
+        with resolve_mount(f"{dsd_two_sides_filepath}::0.$") as r0:
             names = {e.name for e in r0.mount.iter_entries("$")}
             assert "NEW2" not in names
             assert "FRONTF" in names

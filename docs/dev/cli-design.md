@@ -269,14 +269,15 @@ These do not have Acorn star-aliases (the Level 3 File Server's admin interface 
 The filing-system prefix above selects a *partition*. Inside the DFS family there is a second, finer axis: a double-sided floppy (`.dsd`) is **two independent DFS volumes** — Acorn drives `:0` and `:2` — not one volume spanning both surfaces (unlike ADFS-L, which is a single logical volume across both physical sides). The drive is addressed with **verbatim Acorn path syntax**: the in-partition path may carry a leading `:drive.` prefix, which the DFS filesystem itself parses.
 
 ```sh
-disc cp "drive-0.ssd:*" elite.dsd            # bare path → drive 0 (the default)
+disc cp "drive-0.ssd:*" elite.dsd::0.$        # drive 0 (the first side)
 disc cp "drive-2.ssd:*" elite.dsd::2.$        # drive 2 (the second side)
 disc ls   elite.dsd::2.$
 disc cat  elite.dsd::2.Z.MYDATA
 disc stat elite.dsd                           # lists both sides: Drive :0, Drive :2
+disc export elite.dsd out                     # out/0 and out/2
 ```
 
-The compound form has two colons because the first is the CLI's image delimiter and the second is the DFS drive colon, preserved verbatim. An unqualified path is always drive 0 (there is no stateful "current drive"). Drive input is forgiving — `:0` is the first side and any non-zero drive is the second — but the canonical designation shown by `stat` is the Acorn-faithful `:0` / `:2`. On a length-ambiguous image (the 80T-SS / 40T-DS byte collision) an explicit non-zero drive *implies* the double-sided reading, overridden by an explicit `--geometry`; addressing a side that is not there fails cleanly, named by its designation. The mechanism is the filesystem-owned `split_volume` / `volumes` / `open(surface=)` contract — see `dsd-side-addressing.md`.
+The compound form has two colons because the first is the CLI's image delimiter and the second is the DFS drive colon, preserved verbatim. There is no default drive and no stateful "current drive". A path naming no drive means the whole image. Whole-image commands (`stat`, `tree`, `find`, `for-each`, `export`, `gather`, `validate`, `repair`, `compact`) cover every formatted side, keeping the sides apart in their output: a `:0`/`:2` branch, a drive prefix on each result, or a `0`/`2` subdirectory. Commands that act on one volume refuse a bare path with a usage error (exit 64). The error offers `elite.dsd::0` / `elite.dsd::2` for the side itself and `elite.dsd::0.$…` / `elite.dsd::2.$…` for a path on it. Only formatted sides count, so an image of a single-sided disc whose back surface is blank needs no drive. The check lives in `resolve_mount`, keyed on the filesystem's `volumes()`, so it holds for any multi-volume filesystem. Drive input is forgiving — `:0` is the first side and any non-zero drive is the second — but the canonical designation shown by `stat` is the Acorn-faithful `:0` / `:2`. On a length-ambiguous image (the 80T-SS / 40T-DS byte collision) an explicit non-zero drive *implies* the double-sided reading, overridden by an explicit `--geometry`; addressing a side that is not there fails cleanly, named by its designation. The mechanism is the filesystem-owned `split_volume` / `volumes` / `open(surface=)` contract — see `dsd-side-addressing.md`.
 
 ### Wildcards
 

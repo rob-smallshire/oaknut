@@ -73,6 +73,7 @@ from oaknut.filesystem.exceptions import (
     NoSuchVolumeError,
     ReadOnlyFilesystemError,
     VolumeNotFormattedError,
+    VolumeRequiredError,
 )
 from oaknut.filesystem.filesystem import (
     FILESYSTEM_KIND,
@@ -198,6 +199,7 @@ __all__ = [
     "BeebScsiConfigError",
     "NoSuchVolumeError",
     "VolumeNotFormattedError",
+    "VolumeRequiredError",
     "ReadOnlyFilesystemError",
     "InvalidNameError",
     "InvalidTitleError",
