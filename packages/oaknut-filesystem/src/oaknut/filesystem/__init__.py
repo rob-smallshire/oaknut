@@ -110,7 +110,7 @@ from oaknut.filesystem.identification import (
 )
 from oaknut.filesystem.reader import ImageReader, ImageSource, reader_for
 
-__version__ = "13.7.0"
+__version__ = "14.0.0"
 
 __all__ = [
     # copying
