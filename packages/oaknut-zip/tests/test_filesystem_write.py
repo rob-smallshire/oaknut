@@ -174,7 +174,7 @@ class TestWriteFiles:
     def test_writing_into_a_missing_directory_fails(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            with pytest.raises(FileNotFoundError):
+            with pytest.raises(FilesystemError):
                 mount.write_bytes("Nowhere.F", b"x")
         finally:
             reader.close()
@@ -234,7 +234,7 @@ class TestDirectories:
     def test_make_directory_needs_parents_or_an_existing_parent(self, archive_filepath):
         reader, mount = _open_writable(archive_filepath)
         try:
-            with pytest.raises(FileNotFoundError):
+            with pytest.raises(FilesystemError):
                 mount.make_directory("A.B")
         finally:
             reader.close()
@@ -357,3 +357,58 @@ class TestEditingAnExistingArchive:
         _save(archive_filepath, mount, reader)
         with zipfile.ZipFile(archive_filepath) as archive:
             assert archive.comment == b"kept"
+
+
+class TestNameSafety:
+    """A written archive never holds a member path that could leave the
+    directory it is unpacked into, nor a name RISC OS cannot hold.
+
+    A leaf of slashes would be stored as ``.`` or ``..`` (the ``/``/``.``
+    swap), a backslash is a Windows separator, and ``$ & @ ^ %`` are RISC
+    OS path characters: ``^`` alone is the parent directory.
+    """
+
+    @pytest.mark.parametrize(
+        "path",
+        ["//", "/", "///", "Games.//", "a\\b", "^", "Games.^", "$", "&", "@", "%", "a:b", "x\x01"],
+    )
+    def test_unsafe_new_name_is_refused(self, archive_filepath, path):
+        from oaknut.filesystem import InvalidNameError
+
+        reader, mount = _open_writable(archive_filepath)
+        try:
+            mount.make_directory("Games", exist_ok=True)
+            with pytest.raises(InvalidNameError):
+                mount.write_bytes(path, b"x")
+            with pytest.raises(InvalidNameError):
+                mount.make_directory(path)
+            mount.write_bytes("Games.Safe", b"s")
+            with pytest.raises(InvalidNameError):
+                mount.rename("Games.Safe", path)
+        finally:
+            reader.close()
+
+    @pytest.mark.parametrize("name", ["README/txt", "/hidden", "a//b", "!Boot", "+CIKON1", "Élite"])
+    def test_ordinary_names_are_accepted(self, archive_filepath, name):
+        reader, mount = _open_writable(archive_filepath)
+        mount.write_bytes(name, b"x")
+        _save(archive_filepath, mount, reader)
+        assert _reopen(archive_filepath).read_bytes(name) == b"x"
+
+    def test_grammar_is_advertised(self):
+        grammar = create_filesystem("zip").name_grammar
+        assert grammar is not None
+        assert "^" in grammar.forbidden
+
+    def test_an_archive_holding_traversal_members_is_not_written_back(self, tmp_path):
+        archive_filepath = tmp_path / "hostile.zip"
+        with zipfile.ZipFile(archive_filepath, "w") as archive:
+            archive.writestr("ok/file", "fine")
+            archive.writestr("../evil", "evil")
+        reader, mount = _open_writable(archive_filepath)
+        try:
+            mount.write_bytes("New", b"n")
+            with pytest.raises(FilesystemError, match="evil"):
+                mount.rewritten_image()
+        finally:
+            reader.close()

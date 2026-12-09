@@ -10,6 +10,7 @@ import zipfile
 
 from click.testing import CliRunner
 from oaknut.disc.cli import cli
+from oaknut.exception import ExitCode
 
 
 def _filetype_zip(tmp_path):
@@ -231,3 +232,26 @@ class TestWriteZip:
         before = archive_filepath.read_bytes()
         _run(runner, "ls", archive_filepath)
         assert archive_filepath.read_bytes() == before
+
+
+class TestUnsafeNamesOnTheCommandLine:
+    """Names a ZIP must not hold are refused with a usage error, not a crash."""
+
+    def test_put_of_an_unsafe_name(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "w.zip"
+        _run(runner, "create", archive_filepath)
+        for path in ["//", "^", "$"]:
+            result = runner.invoke(cli, ["put", f"{archive_filepath}:{path}", "-"], input="x")
+            assert result.exit_code == int(ExitCode.USAGE), (path, result.output)
+            assert isinstance(result.exception, SystemExit), (path, result.exception)
+        with zipfile.ZipFile(archive_filepath) as archive:
+            assert archive.namelist() == []
+
+    def test_put_under_a_missing_directory(self, runner: CliRunner, tmp_path):
+        archive_filepath = tmp_path / "w.zip"
+        _run(runner, "create", archive_filepath)
+        for path in ["^.Evil", "Nope.^.Evil", "Nope.File"]:
+            result = runner.invoke(cli, ["put", f"{archive_filepath}:{path}", "-"], input="x")
+            assert result.exit_code != 0, path
+            # Rendered by the CLI's error boundary, not escaping as a crash.
+            assert isinstance(result.exception, SystemExit), (path, result.exception)
