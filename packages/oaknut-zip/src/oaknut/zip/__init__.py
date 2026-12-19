@@ -1,6 +1,6 @@
 """oaknut-zip - Work with ZIP files containing Acorn computer metadata."""
 
-__version__ = "15.0.0"
+__version__ = "16.0.0"
 
 from .api import (
     archive_info,

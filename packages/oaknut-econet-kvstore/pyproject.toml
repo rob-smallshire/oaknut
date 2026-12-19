@@ -22,8 +22,8 @@ classifiers = [
     "Topic :: System :: Networking",
 ]
 dependencies = [
-    "oaknut-econet-core==15.0.0",
-    "oaknut-econet-station==15.0.0",
+    "oaknut-econet-core==16.0.0",
+    "oaknut-econet-station==16.0.0",
 ]
 
 [project.entry-points."oaknut.econet.service"]

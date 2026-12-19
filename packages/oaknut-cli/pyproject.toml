@@ -22,9 +22,9 @@ classifiers = [
     "Topic :: System :: Filesystems",
 ]
 dependencies = [
-    "oaknut-exception==15.0.0",
-    "oaknut-extension==15.0.0",
-    "oaknut-file==15.0.0",
+    "oaknut-exception==16.0.0",
+    "oaknut-extension==16.0.0",
+    "oaknut-file==16.0.0",
     "click>=8.1.7",
     "asyoulikeit>=1.5.1",
 ]

@@ -22,10 +22,10 @@ classifiers = [
     "Topic :: System :: Networking",
 ]
 dependencies = [
-    "oaknut-econet-station==15.0.0",
-    "oaknut-exception==15.0.0",
-    "oaknut-extension==15.0.0",
-    "oaknut-cli==15.0.0",
+    "oaknut-econet-station==16.0.0",
+    "oaknut-exception==16.0.0",
+    "oaknut-extension==16.0.0",
+    "oaknut-cli==16.0.0",
     "click>=8.1.7",
 ]
 
