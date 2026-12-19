@@ -2121,6 +2121,7 @@ def put(
             sidecar_name=meta.name,
             host_leaf=host_leaf,
         )
+        _check_typestamp(mount, resolved.filesystem, filetype_number, when)
         # A locked destination is replaced only when forced, as with cp -f.
         if mount.exists(target):
             if force:
@@ -2130,7 +2131,6 @@ def put(
                     f"'{target}' is locked; use -f to replace it",
                     exit_code=ExitCode.NO_PERM,
                 )
-        _check_typestamp(mount, resolved.filesystem, filetype_number, when)
         import_host_file(
             mount,
             target,
