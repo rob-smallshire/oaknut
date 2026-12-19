@@ -87,8 +87,10 @@ class ImageReader:
     def suffix(self) -> str | None:
         """The source file extension (lower-cased, with dot), if known.
 
-        A tie-breaking *hint* for the coordinator only — never present on
-        a window, and filesystems identify by content and ignore it.
+        A tie-breaking *hint* — never present on a window. Filesystems
+        recognise an image by its content, whatever this says; one may
+        consult it only to choose between geometries that its content
+        leaves equally likely.
         """
         return self._suffix
 
