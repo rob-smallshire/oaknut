@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Iterator
 if TYPE_CHECKING:
     from oaknut.adfs import ADFS
     from oaknut.afs.afs import AFS
+    from oaknut.afs.types import AfsDate
 
 # Shipped image names (without extension) — the canned library set.
 SHIPPED_LIBRARIES: tuple[str, ...] = ("Library", "Library1", "ArthurLib", "Utils")
@@ -63,6 +64,7 @@ def emplace_library(
     name: str,
     *,
     conflict: str = "overwrite",
+    date: "AfsDate | None" = None,
 ) -> list[str]:
     """Emplace a library onto an AFS partition.
 
@@ -74,6 +76,8 @@ def emplace_library(
     image filename.
 
     The target directory is created if it does not already exist.
+
+    The directory and files are dated *date*, or today when it is omitted.
     """
     from oaknut.adfs import ADFS
     from oaknut.file.copy import copy_file
@@ -93,7 +97,7 @@ def emplace_library(
         )
 
     target_dir = target_afs.root / dirname
-    target_dir.mkdir(exist_ok=True)
+    target_dir.mkdir(exist_ok=True, date=date)
 
     replaced: list[str] = []
     with ctx as adfs:
@@ -111,5 +115,5 @@ def emplace_library(
                     from oaknut.afs.exceptions import AFSMergeConflictError
 
                     raise AFSMergeConflictError(f"'{entry.name}' already exists in $.{dirname}")
-            copy_file(entry, dest)
+            copy_file(entry, dest, date=date)
     return replaced

@@ -1830,7 +1830,8 @@ def _typestamp_options(func):
 
     These set a RISC OS filetype and/or datestamp on the written
     file(s). On ADFS both live in the load/exec fields, so they are
-    mutually exclusive with ``--load`` / ``--exec``; a filesystem that
+    mutually exclusive with ``--load`` / ``--exec``; AFS keeps its date
+    apart from them, so takes a datestamp with either. A filesystem that
     cannot hold one rejects the option cleanly.
     """
     func = click.option(
@@ -2052,20 +2053,24 @@ def put(
     e.g. ``0x1900`` — otherwise decimal), so a bare ``1900`` is
     decimal, not hex. See :doc:`/cli/conventions/metadata` for the
     full mapping and trade-offs.
+
+    ``--datestamp`` can accompany ``--load`` and ``--exec`` on AFS, which
+    keeps its date apart from them. ADFS and ZIP keep it in those
+    addresses, so there it cannot.
     """
     from oaknut.file import AcornMeta, host_to_acorn_filename, parse_address
-    from oaknut.filesystem import import_host_file
+    from oaknut.filesystem import Filetyped, import_host_file
 
     access_override = _access_override(access_spec)
     _outer_filepath, path = parse_compound_path(compound_path)
     if not path:
         raise click.UsageError("PATH is required")
-    # On ADFS the filetype/datestamp occupy the load/exec fields, so an
-    # explicit address and a filetype/datestamp would fight over them.
-    if (filetype is not None or datestamp is not None) and (
-        load_address is not None or exec_address is not None
-    ):
-        raise click.UsageError("--filetype/--datestamp cannot be combined with --load/--exec")
+    # A filetype occupies the load/exec fields, so an explicit address and
+    # a filetype would fight over them. So does a datestamp, except on a
+    # filesystem that keeps its date elsewhere: see below.
+    has_address = load_address is not None or exec_address is not None
+    if filetype is not None and has_address:
+        raise click.UsageError("--filetype cannot be combined with --load/--exec")
     filetype_number, when = _parse_typestamp_options(filetype, datestamp)
     host_path = Path(host_path) if host_path is not None else None
     explicit_load = parse_address(load_address) if load_address else None
@@ -2122,6 +2127,11 @@ def put(
             host_leaf=host_leaf,
         )
         _check_typestamp(mount, resolved.filesystem, filetype_number, when)
+        if when is not None and has_address and isinstance(mount, Filetyped):
+            raise click.UsageError(
+                f"--datestamp cannot be combined with --load/--exec on {resolved.filesystem}, "
+                f"which keeps the datestamp in those addresses"
+            )
         # A locked destination is replaced only when forced, as with cp -f.
         if mount.exists(target):
             if force:

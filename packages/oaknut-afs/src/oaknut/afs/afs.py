@@ -31,6 +31,7 @@ exercised by tests now and carry real semantics from phase 9 onward.
 
 from __future__ import annotations
 
+import datetime
 from contextlib import contextmanager
 from os import PathLike
 from typing import TYPE_CHECKING, Iterator, Sequence, Union
@@ -59,7 +60,7 @@ from oaknut.afs.map_sector import (
 )
 from oaknut.afs.passwords import PASSWORDS_FILENAME, PasswordsFile
 from oaknut.afs.path import AFSPath
-from oaknut.afs.types import Geometry, SystemInternalName
+from oaknut.afs.types import AfsDate, Geometry, SystemInternalName
 
 #: Directory grow step: one disc block, matching ``CHZSZE`` at
 #: ``Uade0E.asm:1167`` which adds exactly ``BLKSZE = 256`` bytes each
@@ -190,6 +191,7 @@ class AFS:
         users: "Sequence[UserSpec]" = (),
         omit_users: "Sequence[str]" = (),
         emplacements: "Sequence[str | PathLike]" = (),
+        date: "datetime.date | None" = None,
     ) -> Iterator[AFS]:
         """Create a new AFS image as a context manager.
 
@@ -228,6 +230,8 @@ class AFS:
                 ``"Library"``, ``"Library1"``, ``"ArthurLib"`` resolve
                 to shipped images; anything else is treated as a path
                 to an ADFS ``.adl``.
+            date: The date given to the partition and to everything
+                created in it. Defaults to today.
 
         Yields:
             The newly-initialised :class:`AFS` partition handle.
@@ -239,6 +243,8 @@ class AFS:
         from oaknut.afs.libraries import emplace_library
         from oaknut.afs.wfsinit import AFSSizeSpec, InitSpec, initialise
 
+        if date is None:
+            date = datetime.date.today()
         if cylinders is None:
             size = AFSSizeSpec.existing_free()
         else:
@@ -249,6 +255,7 @@ class AFS:
                 adfs,
                 spec=InitSpec(
                     disc_name=disc_name,
+                    date=date,
                     size=size,
                     compact_adfs=compact_adfs,
                     users=tuple(users),
@@ -257,7 +264,7 @@ class AFS:
             )
             with adfs.open_afs_partition() as afs:
                 for name_or_path in emplacements:
-                    emplace_library(afs, name_or_path)
+                    emplace_library(afs, name_or_path, date=AfsDate(date))
                 yield afs
 
     # ------------------------------------------------------------------
