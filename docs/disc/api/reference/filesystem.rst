@@ -127,6 +127,12 @@ A finding a filesystem knows how to correct carries a
 .. autoclass:: oaknut.filesystem.UserDatabase
    :members:
 
+.. autoclass:: oaknut.filesystem.VolumeFacts
+   :members:
+
+.. autoclass:: oaknut.filesystem.VolumeFact
+   :members:
+
 .. autoclass:: oaknut.filesystem.RegionHost
    :members:
 
@@ -276,6 +282,31 @@ like ``*Copy``'s ``S`` option.
 .. autofunction:: oaknut.filesystem.destination_access
 
 .. autofunction:: oaknut.filesystem.wildcard_matcher
+
+
+Comparing volumes
+-----------------
+
+Two images can hold the same disc and still differ byte for byte. To ask
+whether they are equivalent to whoever uses them, take a
+:class:`~oaknut.filesystem.Snapshot` of each mounted volume with
+:func:`~oaknut.filesystem.take_snapshot`, and compare the two with
+:func:`~oaknut.filesystem.compare_snapshots`, which returns a list of
+:class:`~oaknut.filesystem.Difference`\ s. An empty list means that they
+are equivalent. A snapshot keeps no mount open.
+
+.. autofunction:: oaknut.filesystem.take_snapshot
+
+.. autofunction:: oaknut.filesystem.compare_snapshots
+
+.. autoclass:: oaknut.filesystem.Snapshot
+
+.. autoclass:: oaknut.filesystem.Difference
+   :members:
+
+.. autoclass:: oaknut.filesystem.Aspect
+   :members:
+   :undoc-members:
 
 
 Copying to and from the host

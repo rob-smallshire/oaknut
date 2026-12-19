@@ -397,14 +397,14 @@ def _refuse_unnamed_volume(filesystem, volumes, mount, outer_filepath: Path, in_
     )
 
 
-def partition_selectors(outer_filepath: Path) -> list[str]:
+def partition_selectors(outer_filepath: Path, force_option: str = "--filesystem") -> list[str]:
     """Selectors of every identified partition in *outer_filepath*.
 
     The host partition first, then each identified contained partition
     (``adfs``, ``afs``, ``afs.1`` …) — the names a prefix would address.
-    Raises if nothing recognises the image.
+    Raises if nothing recognises the image, hinting at *force_option*.
     """
-    candidates = _identify_or_explain(outer_filepath)
+    candidates = _identify_or_explain(outer_filepath, force_option)
     host = candidates[0]
     return [host.partition.selector] + [
         c.partition.selector for c in host.contained if c.identified

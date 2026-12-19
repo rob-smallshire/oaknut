@@ -431,6 +431,63 @@ class UserDatabase(Protocol):
         ...
 
 
+class Aspect(enum.Enum):
+    """A kind of attribute that a comparison of two volumes can leave out."""
+
+    #: Load and execution addresses, and a filetype kept in them.
+    ADDRESSES = "addresses"
+    ACCESS = "access"
+    BOOT_OPTION = "boot-option"
+    #: The bytes, and so the length, of each file.
+    CONTENTS = "contents"
+    #: Datestamps of files, directories and the volume itself.
+    DATES = "dates"
+    #: Which filesystem each volume holds.
+    FILESYSTEM = "filesystem"
+    #: The titles of the volume and of its directories.
+    TITLES = "titles"
+    #: User accounts.
+    USERS = "users"
+
+
+@dataclass(frozen=True)
+class VolumeFact:
+    """One thing that is true of a volume as a whole; see :class:`VolumeFacts`."""
+
+    #: What it is, unique on the volume: ``"creation date"``.
+    name: str
+    #: Its value as text, for comparing and showing.
+    value: str
+    #: The kind of attribute it counts as.
+    aspect: Aspect
+    #: The name of the fact it elaborates, if any. A quota means nothing
+    #: on a volume without the user, so is compared only where both have it.
+    about: str | None = None
+    #: Whether to compare the value but never show it, as for a password.
+    is_secret: bool = False
+
+
+@runtime_checkable
+class VolumeFacts(Protocol):
+    """The volume holds more to compare than its files, title and boot option.
+
+    AFS has a creation date and user accounts. A filesystem offers these
+    so that two volumes can be compared by what they mean.
+    """
+
+    def volume_facts(self) -> tuple[VolumeFact, ...]:
+        """The facts, in the order to report them."""
+        ...
+
+    def files_holding_facts(self) -> tuple[str, ...]:
+        """Paths of files whose contents are these facts in stored form.
+
+        Their bytes are not compared: accounts stored in another order
+        are the same accounts.
+        """
+        ...
+
+
 @runtime_checkable
 class RegionHost(Protocol):
     """The filesystem reserves regions another filesystem may occupy.

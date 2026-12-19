@@ -3,7 +3,8 @@
 A command that opens an image accepts ``--filesystem`` / ``--geometry`` to
 open it as a given filesystem when content detection rejects it. ``cp``
 and ``gather``, which open several images, force each side separately with
-``--source-*`` / ``--dest-*``. The not-recognised error names the option
+``--source-*`` / ``--dest-*``, as does ``compare`` with ``--left-*`` /
+``--right-*``. The not-recognised error names the option
 the command actually takes.
 """
 
@@ -28,7 +29,11 @@ _NO_IMAGE = {
 }
 # Per-filesystem command groups open images with their own format's reader.
 _GROUPS = {"dfs", "adfs", "afs", "romfs", "hfe"}
-_MULTI_IMAGE = {"cp", "gather"}
+_MULTI_IMAGE = {
+    "cp": ("source", "dest"),
+    "gather": ("source", "dest"),
+    "compare": ("left", "right"),
+}
 
 
 def _command_names() -> list[str]:
@@ -46,7 +51,7 @@ def _options(name: str) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    "name", [n for n in _command_names() if n not in _NO_IMAGE | _GROUPS | _MULTI_IMAGE]
+    "name", [n for n in _command_names() if n not in _NO_IMAGE | _GROUPS | set(_MULTI_IMAGE)]
 )
 def test_a_command_that_opens_an_image_accepts_the_force_options(name):
     assert {"--filesystem", "--geometry"} <= _options(name)
@@ -55,10 +60,7 @@ def test_a_command_that_opens_an_image_accepts_the_force_options(name):
 @pytest.mark.parametrize("name", sorted(_MULTI_IMAGE))
 def test_a_multi_image_command_forces_each_side_separately(name):
     assert {
-        "--source-filesystem",
-        "--source-geometry",
-        "--dest-filesystem",
-        "--dest-geometry",
+        f"--{side}-{what}" for side in _MULTI_IMAGE[name] for what in ("filesystem", "geometry")
     } <= _options(name)
 
 
