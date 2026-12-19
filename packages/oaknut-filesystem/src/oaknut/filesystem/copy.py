@@ -29,6 +29,7 @@ from datetime import datetime
 from typing import Any
 
 from oaknut.exception import ExitCode
+from oaknut.file import names_parent
 from oaknut.filesystem.capabilities import (
     AcornMetadata,
     Datestamped,
@@ -186,6 +187,12 @@ def plan_copy(
     )
     if _uses_dfs_paths(dst_mount):
         _validate_dfs_items(plan.items, src_is_dfs=_uses_dfs_paths(src_mount))
+    for item in plan.items:
+        _parent, leaf = _split_parent_leaf(item.dst)
+        if names_parent(leaf):
+            raise CopyError(
+                f"cannot copy {item.src!r}: its new name, {leaf!r}, means the parent directory"
+            )
     plan.items = _in_global_storage_order(src_mount, plan.items)
     return plan
 
