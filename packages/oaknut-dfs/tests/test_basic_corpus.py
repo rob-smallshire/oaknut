@@ -54,6 +54,9 @@ _WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
 #     reads TRUEELSE as a name; !CustomVDU carries line 630 twice; and
 #     !Deskfonts, !Multi and !Packdir keep bytes of &80 and above after REM
 #     (a (c) sign, a rule of &AB), which list as keywords.
+#   * packed programs — a packer has squeezed out the spaces that BASIC II
+#     needs between a keyword and what follows it (ENDPROC then ELSE, TO
+#     then a digit), so the listing crunches differently.
 KNOWN_LIMITATIONS: frozenset[str] = frozenset(
     {
         "arc-01.640.adf:$.!Billion.!RunImage",
@@ -79,6 +82,13 @@ KNOWN_LIMITATIONS: frozenset[str] = frozenset(
         "MasterWelcome.adl:$.Pfill",
         "MasterWelcome.adl:$.TimPaint",
         "MasterWelcome.adl:$.TurtleInfo",
+        # Packed programs from AMX Pagemaker Plus.
+        "amx-pagemaker-plus.ssd:$.DEFINE",
+        "amx-pagemaker-plus.ssd:$.DRAWSC",
+        "amx-pagemaker-plus.ssd:$.MENU",
+        "amx-pagemaker-plus.ssd:$.PREV2",
+        "amx-pagemaker-plus.ssd:$.PREVIEW",
+        "amx-pagemaker-plus.ssd:$.SETUP",
         # A crunched ("PACKED") Acorn User cover-disc program.
         "Tau87-a.adl:$.FEB87.PUSH",
         "l3server.adl:$.CopyF",

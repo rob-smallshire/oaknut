@@ -263,20 +263,19 @@ def test_failure_never_exits_as_a_difference(pair, tmp_path):
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_an_unrecognised_image_can_be_forced_on_its_own_side(tmp_path, side):
-    """A title detection rejects; the hint names the option for that side."""
+    """A catalogue detection rejects; the hint names the option for that side."""
     good, odd = tmp_path / "good.ssd", tmp_path / "odd.ssd"
     for filepath in (good, odd):
         _run("create", filepath, "--title", "T")
         _run("put", f"{filepath}:$.File", "-", input="data")
     data = bytearray(odd.read_bytes())
-    data[1] = 0x81
+    data[0x106] |= 0x40  # a bit no DFS uses
     odd.write_bytes(data)
     images = [str(path) for path in ((odd, good) if side == "left" else (good, odd))]
     result = CliRunner().invoke(cli, ["compare", *images])
     assert result.exit_code == 65, result.output
     assert f"--{side}-filesystem" in result.output
-    found = _compare(*images, f"--{side}-filesystem", "acorn-dfs")
-    assert [attribute for _path, attribute in found] == ["title"]
+    _compare(*images, f"--{side}-filesystem", "acorn-dfs", exit_code=SAME)
 
 
 def test_neither_image_is_changed(pair):

@@ -106,6 +106,18 @@ def expand_host_address(address: int) -> int:
     return address
 
 
+def read_name_field(field: Sequence[int]) -> tuple[str, int]:
+    """The filename in a catalogue entry's seven-byte name field.
+
+    Returns the name, and which of its characters have their top bit set as
+    a mask with bit *i* for character *i*. The top bit is no part of the
+    name: DFS ignores it when matching and leaves it out when printing.
+    Discs set it on a first character to keep a file out of ``*CAT``.
+    """
+    top_bits = sum(1 << i for i, byte in enumerate(field) if byte & 0x80)
+    return bytes(byte & 0x7F for byte in field).decode("acorn").rstrip(), top_bits
+
+
 @dataclass(frozen=True)
 class FileEntry:
     """File entry in a catalog."""
@@ -117,6 +129,21 @@ class FileEntry:
     exec_address: int
     length: int  # File size in bytes
     start_sector: int  # Where file starts
+    #: Which filename characters are stored with their top bit set; see
+    #: :func:`read_name_field`.
+    name_top_bits: int = 0
+
+    @property
+    def name_field(self) -> bytes:
+        """The seven bytes that store the filename, top bits included.
+
+        DFS keeps the top bits when it rewrites a catalogue, and so must
+        any rewrite here; only giving the file a new name clears them.
+        """
+        return bytes(
+            byte | (0x80 if self.name_top_bits >> i & 1 else 0)
+            for i, byte in enumerate(self.filename.ljust(7).encode("acorn"))
+        )
 
     @property
     def path(self) -> str:

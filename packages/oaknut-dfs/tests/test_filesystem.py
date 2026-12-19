@@ -202,21 +202,22 @@ class TestProbe:
             names = {entry.name for entry in mount.iter_entries("$")}
         assert names == {"hifile", "hirom", "lowrom"}
 
-    def test_top_bit_set_title_still_disqualifies(self, tmp_path):
-        # The 7-bit-cleanliness of the title remains a hard signal: a
-        # high-bit byte in the title field is not DFS, so even an
-        # otherwise well-formed catalogue must be rejected. (A control
-        # character is tolerated; a top-bit-set byte is not.)
-        good_filepath = _make_dfs_image(tmp_path)
-        assert any(r.filesystem == "acorn-dfs" for r in identify(good_filepath))
-        raw = bytearray(good_filepath.read_bytes())
-        raw[1] = 0xC1  # top-bit-set byte in the title field
-        # Write the doctored copy to a fresh path: create_file/identify
-        # leave the source memory-mapped, and Windows forbids reopening a
-        # mapped file for writing, so we must not overwrite it in place.
-        bad_filepath = tmp_path / "topbit.ssd"
-        bad_filepath.write_bytes(raw)
-        assert not any(r.filesystem == "acorn-dfs" for r in identify(bad_filepath))
+    def test_top_bit_set_title_needs_a_sound_file_table(self, tmp_path):
+        # DFS prints the title's bytes as they are, and a real disc (AMX
+        # Pagemaker Plus) puts teletext colour codes there. So a top-bit-set
+        # byte does not disqualify a catalogue whose files fit the disc, but
+        # it does one whose files do not.
+        raw = bytearray(_make_dfs_image(tmp_path).read_bytes())
+        raw[1] = 0x84
+        coloured_filepath = tmp_path / "coloured.ssd"
+        coloured_filepath.write_bytes(raw)
+        assert any(r.filesystem == "acorn-dfs" for r in identify(coloured_filepath))
+
+        raw[0x10F] = 0  # the first file now starts in the catalogue
+        raw[0x10E] &= ~0x03
+        misfit_filepath = tmp_path / "misfit.ssd"
+        misfit_filepath.write_bytes(raw)
+        assert not any(r.filesystem == "acorn-dfs" for r in identify(misfit_filepath))
 
 
 class TestMount:
