@@ -59,6 +59,7 @@ from oaknut.filesystem import (
 from oaknut.filesystem.wildcards import ACORN_WILDCARDS, AcornWildcards
 
 from .api import resolved_entries
+from .archive import open_archive
 from .parsing import build_sparkfs_extra
 
 #: A member's access when it records none: WR/WR (J.G. Harston).
@@ -655,7 +656,11 @@ class Zip(Filesystem):
         # for contract uniformity and ignored. The mount works on a private
         # copy: a written archive is saved whole, not through the reader.
         data = reader.read(0, reader.size)
-        return _ZipMount(zipfile.ZipFile(io.BytesIO(data)), writable=reader.writable)
+        try:
+            archive = open_archive(bytes(data))
+        except zipfile.BadZipFile as error:
+            raise FilesystemError(f"the ZIP archive cannot be read: {error}") from error
+        return _ZipMount(archive, writable=reader.writable)
 
     def geometry_grammar(self) -> GeometryGrammar:
         # A ZIP has no disc geometry.
