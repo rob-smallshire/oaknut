@@ -39,6 +39,9 @@ jobs:
       - name: Run namespace-init guard
         run: bash scripts/check_no_namespace_init.sh
 
+      - name: Check siblings are required at the workspace version
+        run: uv run --no-project python scripts/check_sibling_requirements.py
+
       - name: Run ruff
         run: uv run --no-project ruff check
 

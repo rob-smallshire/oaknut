@@ -22,7 +22,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "oaknut-exception>=10.0",
+    "oaknut-exception==15.0.0",
     "stevedore>=5.0",
 ]
 

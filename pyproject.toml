@@ -147,6 +147,18 @@ filename = "pyproject.toml"
 search = 'version = "{current_version}"'
 replace = 'version = "{new_version}"'
 
+# Each package requires its siblings at exactly its own version, the only
+# combination that is tested and released. The excluded packages require
+# none; scripts/check_sibling_requirements.py checks the result.
+[[tool.bumpversion.files]]
+glob = "packages/*/pyproject.toml"
+glob_exclude = [
+    "packages/oaknut-exception/pyproject.toml",
+    "packages/oaknut-codecs/pyproject.toml",
+]
+search = '=={current_version}"'
+replace = '=={new_version}"'
+
 [[tool.bumpversion.files]]
 filename = "packages/oaknut-exception/src/oaknut/exception/__init__.py"
 

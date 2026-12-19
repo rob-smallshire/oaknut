@@ -19,8 +19,8 @@ classifiers = [
     "Topic :: System :: Filesystems",
 ]
 dependencies = [
-    "oaknut-exception>=10.7",
-    "oaknut-codecs>=12.7",
+    "oaknut-exception==15.0.0",
+    "oaknut-codecs==15.0.0",
     "xattr>=1.0; sys_platform == 'darwin'",
 ]
 

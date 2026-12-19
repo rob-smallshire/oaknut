@@ -22,10 +22,10 @@ classifiers = [
     "Topic :: System :: Filesystems",
 ]
 dependencies = [
-    "oaknut-exception>=10.0",
-    "oaknut-extension>=10.0",
-    "oaknut-discimage>=10.0",
-    "oaknut-file>=10.0",
+    "oaknut-exception==15.0.0",
+    "oaknut-extension==15.0.0",
+    "oaknut-discimage==15.0.0",
+    "oaknut-file==15.0.0",
 ]
 
 [project.urls]

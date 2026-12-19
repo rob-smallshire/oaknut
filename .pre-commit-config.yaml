@@ -24,6 +24,17 @@ repos:
           ships src/oaknut/__init__.py. Each package's code lives at
           src/oaknut/<name>/__init__.py instead.
 
+      - id: sibling-requirements
+        name: Siblings are required at the workspace version
+        entry: uv run --no-project python scripts/check_sibling_requirements.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        description: |
+          The packages are tested and released together, so each requires
+          its oaknut-* siblings at exactly its own version. bump-my-version
+          keeps the requirements in step.
+
       - id: render-readmes
         name: Render the generated READMEs
         entry: uv run python scripts/render_readme.py
