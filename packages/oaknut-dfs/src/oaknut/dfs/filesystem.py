@@ -51,6 +51,9 @@ _DRIVE_RE = re.compile(r"^:(\d+)(?:\.(.*))?$", re.DOTALL)
 # needs sectors 0–3, a minimum its own ``match_evidence`` enforces.
 _MIN_SECTORS = 2
 
+# Where side 2 begins in a double-sided image: after side 0's first track.
+_SECOND_SIDE_SECTOR = 10
+
 # Named floppy geometry presets the DFS filesystems offer.
 _GEOMETRY_PRESETS = {
     "40t-ss": floppy_geometry(tracks=40, sides=1, label="40-track single-sided"),
@@ -95,14 +98,56 @@ def _declared_total_sectors(surface) -> int:
     return ((sector1[6] & 0x03) << 8) | sector1[7]
 
 
+def _double_sided_geometry(reader: ImageReader, declared_sectors: int) -> Geometry | None:
+    """The double-sided geometry of the image in *reader*, or ``None``.
+
+    For an image no longer than one 80-track side, whose length cannot say:
+    an 80-track single-sided image is as long as a 40-track double-sided
+    one, and either may be trimmed. The tracks of a double-sided image
+    alternate between the sides, so side 2's catalogue follows side 0's
+    first track. A catalogue there decides it, except where it is the
+    start of a disc image stored as a file. A disc with a blank second side
+    is told by declaring fewer sectors than the image holds, which a padded
+    single-sided image does too; only there does the extension decide.
+    """
+    single_side = _GEOMETRY_PRESETS["40t-ss"].image_size // BYTES_PER_SECTOR
+    tracks = 40 if 0 < declared_sectors <= single_side else 80
+    geometry = _GEOMETRY_PRESETS[f"{tracks}t-ds"]
+    held_sectors = reader.size // BYTES_PER_SECTOR
+    if held_sectors < _SECOND_SIDE_SECTOR + _MIN_SECTORS:
+        return None
+
+    data = reader.read(0, geometry.image_size).ljust(geometry.image_size, b"\x00")
+    disc = DiscImage(memoryview(bytearray(data)), list(geometry.surface_specs))
+    front, back = disc.surface(0), disc.surface(1)
+    holds_more_than_declared = declared_sectors > 0 and held_sectors > declared_sectors
+    named_double_sided = reader.suffix == ".dsd"
+
+    if AcornDFSCatalogue.matches(back) or WatfordDFSCatalogue.matches(back):
+        sector1 = front.sector_range(1, 1)
+        file_starts = {
+            ((sector1[entry + 6] & 0x03) << 8) | sector1[entry + 7]
+            for entry in range(8, 8 + (sector1[5] & 0xF8), 8)
+        }
+        if _SECOND_SIDE_SECTOR not in file_starts or holds_more_than_declared or named_double_sided:
+            return geometry
+        return None
+
+    back_is_blank = len(set(back.sector_range(0, back.sectors_per_track))) == 1
+    if back_is_blank and holds_more_than_declared and named_double_sided:
+        return geometry
+    return None
+
+
 def _propose_geometry(
     size: int, declared_sectors: int = 0
 ) -> tuple[Geometry | None, tuple[Geometry, ...]]:
     """Best-guess geometry from image size, plus byte-identical alternatives.
 
-    Sidedness/interleave cannot be read from the bytes: an 80-track
-    single-sided image and a 40-track double-sided one are the same
-    length, so the latter is reported as an *ambiguity*.
+    For an image that :func:`_double_sided_geometry` does not show to be
+    double-sided. An 80-track single-sided image and a 40-track
+    double-sided one are the same length, so the latter is still reported
+    as an *ambiguity*.
 
     *declared_sectors* is the catalogue's own disc size (see
     :func:`_declared_total_sectors`). For a non-canonical image length it
@@ -375,7 +420,12 @@ class _BaseDFS(Filesystem):
         evidence = self._catalogue.assess(surface)
         if isinstance(evidence, Mismatch):
             return Rejection(self.name, evidence.reason)
-        geometry, ambiguities = _propose_geometry(reader.size, _declared_total_sectors(surface))
+        declared_sectors = _declared_total_sectors(surface)
+        geometry, ambiguities = _propose_geometry(reader.size, declared_sectors)
+        if geometry is not None and len(geometry.surface_specs) == 1:
+            double_sided = _double_sided_geometry(reader, declared_sectors)
+            if double_sided is not None:
+                geometry, ambiguities = double_sided, ()
         return Identification(
             filesystem=self.name,
             confidence=self._confidence,
