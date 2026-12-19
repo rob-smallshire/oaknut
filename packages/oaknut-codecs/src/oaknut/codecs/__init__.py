@@ -21,7 +21,7 @@ from oaknut.codecs.acorn import (
     unicode_to_acorn,
 )
 
-__version__ = "16.1.0"
+__version__ = "16.1.1"
 
 __all__ = [
     "BBC_MICRO_TO_UNICODE",

@@ -39,7 +39,7 @@ from oaknut.econet.core.testing import TestTransport
 from oaknut.econet.core.transport import EconetTransport
 from oaknut.econet.core.wellknown import ImmediateOp, Port
 
-__version__ = "16.1.0"
+__version__ = "16.1.1"
 
 __all__ = [
     "Address",
