@@ -97,6 +97,12 @@ class TestChmod:
         assert stat.owner_read is True
         assert stat.owner_write is True
 
+    @pytest.mark.parametrize("setter", ["set_load_address", "set_exec_address"])
+    def test_root_addresses_are_refused(self, setter):
+        adfs = ADFS.create(ADFS_S)
+        with pytest.raises(ADFSPathError, match="root directory"):
+            getattr(adfs.root, setter)(0x1900)
+
     def test_chmod_read_only(self):
         adfs = ADFS.create(ADFS_S)
         (adfs.root / "File").write_bytes(b"data")

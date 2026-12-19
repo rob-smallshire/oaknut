@@ -2495,6 +2495,19 @@ def _iter_target_paths(mount, pattern: str, *, recursive: bool, wildcards: bool 
             yield seed
 
 
+def _iter_entry_paths(mount, pattern: str, *, recursive: bool, wildcards: bool = True):
+    """:func:`_iter_target_paths`, for a command that changes directory entries.
+
+    A root has no entry of its own, so recursion starting there covers only
+    what is below it. Named without *recursive* the root is still yielded,
+    for the mount to refuse.
+    """
+    for target in _iter_target_paths(mount, pattern, recursive=recursive, wildcards=wildcards):
+        if recursive and target == mount.path_root():
+            continue
+        yield target
+
+
 def _name_encoding(mount) -> str:
     """The codec *mount* stores names in, for INF name fields.
 
@@ -2568,7 +2581,7 @@ def _mutate_access(
             )
         flat = not isinstance(mount, HierarchicalDirectories)
         pattern = resolved.path or mount.path_root()
-        for target in _iter_target_paths(mount, pattern, recursive=recursive, wildcards=wildcards):
+        for target in _iter_entry_paths(mount, pattern, recursive=recursive, wildcards=wildcards):
             if flat and mount.stat(target).is_dir:
                 continue  # a flat catalogue's directories are notional
             if dry_run:
@@ -3537,6 +3550,10 @@ def set_datestamp(
     stamps the load/exec fields; an object that was not already typed is
     given the Data (&FFD) type, as RISC OS gives its directories. AFS
     records only the calendar day.
+
+    ``-r`` dates the directories it descends into as well as the files.
+    A root directory has nowhere to keep a date, so ``-r`` from the root
+    dates everything below it.
     """
     from oaknut.filesystem import Datestamped
 
@@ -3557,7 +3574,7 @@ def set_datestamp(
                 exit_code=ExitCode.OS_FILE,
             )
         target_pattern = resolved.path or mount.path_root()
-        for target in _iter_target_paths(
+        for target in _iter_entry_paths(
             mount, target_pattern, recursive=recursive, wildcards=wildcards
         ):
             if dry_run:
