@@ -22,8 +22,8 @@ classifiers = [
     "Topic :: System :: Networking",
 ]
 dependencies = [
-    "oaknut-exception>=10.0",
-    "oaknut-extension>=10.0",
+    "oaknut-exception==15.0.0",
+    "oaknut-extension==15.0.0",
 ]
 
 [project.urls]
