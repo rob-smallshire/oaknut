@@ -27,11 +27,11 @@ classifiers = [
 # shared oaknut-exception hierarchy so the CLI boundary can render them
 # without a traceback.
 dependencies = [
-    "oaknut-exception==16.0.0",
-    "oaknut-codecs==16.0.0",
+    "oaknut-exception==16.0.1",
+    "oaknut-codecs==16.0.1",
     "click>=8.1.7",
     "asyoulikeit>=1.5.1",
-    "oaknut-cli==16.0.0",
+    "oaknut-cli==16.0.1",
 ]
 
 [project.scripts]

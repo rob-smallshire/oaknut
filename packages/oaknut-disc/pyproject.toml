@@ -23,21 +23,21 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "oaknut-exception==16.0.0",
-    "oaknut-file==16.0.0",
-    "oaknut-filesystem==16.0.0",
-    "oaknut-cli==16.0.0",
+    "oaknut-exception==16.0.1",
+    "oaknut-file==16.0.1",
+    "oaknut-filesystem==16.0.1",
+    "oaknut-cli==16.0.1",
     # The filesystem packages stay as dependencies so `pip install
     # oaknut-disc` is batteries-included, but the CLI code imports and
     # branches on none of them — it routes through oaknut.filesystem.
     # The [cli] extra pulls each filesystem's contributed-command module.
-    "oaknut-dfs[cli]==16.0.0",
-    "oaknut-adfs[cli]==16.0.0",
-    "oaknut-afs[cli]==16.0.0",
-    "oaknut-romfs[cli]==16.0.0",
-    "oaknut-hfe[cli]==16.0.0",
+    "oaknut-dfs[cli]==16.0.1",
+    "oaknut-adfs[cli]==16.0.1",
+    "oaknut-afs[cli]==16.0.1",
+    "oaknut-romfs[cli]==16.0.1",
+    "oaknut-hfe[cli]==16.0.1",
     # Writing archives (disc create shelf.zip) arrived in 14.0.
-    "oaknut-zip==16.0.0",
+    "oaknut-zip==16.0.1",
     "click>=8.1.7",
     "rich>=13.0",
     "asyoulikeit>=1.5.1",
