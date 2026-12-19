@@ -25,6 +25,7 @@ from oaknut.file import (
     write_econet_xattrs,
 )
 
+from .archive import open_archive
 from .models import (
     ATTR_KEY,
     DIRS_KEY,
@@ -255,6 +256,14 @@ def extract_member(
             click.echo(f"     inf: {inf_rel}")
 
 
+def _open_for_command(zipfile_path: Path) -> zipfile.ZipFile:
+    """Open an archive, reporting one that cannot be read as a plain error."""
+    try:
+        return open_archive(zipfile_path)
+    except zipfile.BadZipFile as error:
+        raise click.ClickException(f"{zipfile_path} cannot be read: {error}") from error
+
+
 def extract_archive(
     zipfile_path: Path,
     output_dirpath: Path,
@@ -275,7 +284,7 @@ def extract_archive(
         owner: Econet owner ID for inf-pieb and xattr-pieb formats.
 
     Raises:
-        click.ClickException: If the file is not a valid ZIP or xattr is
+        click.ClickException: If the file is not a valid ZIP, is corrupt, or xattr is
             requested on Windows.
     """
     if not zipfile.is_zipfile(zipfile_path):
@@ -292,7 +301,7 @@ def extract_archive(
     if verbose:
         click.echo(f"Extracting {zipfile_path.name} -> {output_dirpath}")
 
-    with zipfile.ZipFile(zipfile_path, "r") as zf:
+    with _open_for_command(zipfile_path) as zf:
         if meta_format is not None:
             inf_index, consumed_inf_filenames = build_inf_index(zf)
         else:
@@ -329,13 +338,13 @@ def list_archive(
         ``load_address``, ``exec_address``, ``attr``, ``filetype``, ``source``.
 
     Raises:
-        click.ClickException: If the file is not a valid ZIP.
+        click.ClickException: If the file is not a valid ZIP, or is corrupt.
     """
     if not zipfile.is_zipfile(zipfile_path):
         raise click.ClickException(f"{zipfile_path} is not a valid ZIP file")
 
     entries = []
-    with zipfile.ZipFile(zipfile_path, "r") as zf:
+    with _open_for_command(zipfile_path) as zf:
         for resolved in resolved_entries(zf):
             entry = {
                 FILENAME_KEY: resolved.name,
@@ -376,12 +385,12 @@ def archive_info(
         mapping filetype ints to counts).
 
     Raises:
-        click.ClickException: If the file is not a valid ZIP.
+        click.ClickException: If the file is not a valid ZIP, or is corrupt.
     """
     if not zipfile.is_zipfile(zipfile_path):
         raise click.ClickException(f"{zipfile_path} is not a valid ZIP file")
 
-    with zipfile.ZipFile(zipfile_path, "r") as zf:
+    with _open_for_command(zipfile_path) as zf:
         inf_index, consumed_inf_filenames = build_inf_index(zf)
 
         total = 0
