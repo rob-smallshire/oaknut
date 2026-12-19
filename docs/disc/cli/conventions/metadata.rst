@@ -404,7 +404,12 @@ of the object it came from, re-encoded in the destination's own form; an
 object with no datestamp to carry is datestamped as new. ``--datestamp``
 (``now`` or an ISO 8601 time) restamps everything a command writes
 instead, like ``*Copy``'s ``S`` option — on ``cp``, ``gather``,
-``put``, ``import``, ``mkdir`` and ``afs merge``.
+``put``, ``import``, ``mkdir``, ``afs init`` and ``afs merge``.
+
+A script that must write the same image every time can give each of these
+a fixed date. ``afs init --datestamp`` also sets the creation date of the
+AFS partition, which nothing else can change. On AFS, ``put`` takes
+``--datestamp`` along with ``--load`` and ``--exec``.
 
 Across the host boundary a datestamp travels as the host object's
 modification time, the stored value read as UTC with no shift:

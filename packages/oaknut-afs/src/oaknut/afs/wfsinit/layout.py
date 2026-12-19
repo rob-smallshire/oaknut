@@ -136,6 +136,9 @@ class InitSpec:
     for ``Syst``, ``False`` for the others); an override does not
     create a URD.  To instead reclaim a built-in's name for a fresh
     regular user (with a URD), list the name in ``omit_builtins``.
+
+    ``date``, today by default, is given to the partition and to
+    everything created in it, libraries included.
     """
 
     disc_name: str

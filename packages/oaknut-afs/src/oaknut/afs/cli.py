@@ -363,6 +363,12 @@ def _build_afs_plan_reports(document: dict):
         "path to an ADFS .adl image. Repeat for multiple."
     ),
 )
+@click.option(
+    "--datestamp",
+    default=None,
+    help="Date the partition and everything created in it: 'now' (the "
+    "default) or an ISO 8601 date.",
+)
 def init(
     image: Path,
     disc_name: str,
@@ -373,18 +379,27 @@ def init(
     default_quota: str | None,
     omit_users: tuple[str, ...],
     emplacements: tuple[str, ...],
+    datestamp: str | None,
 ) -> None:
-    """Initialise an AFS partition on an ADFS hard disc image."""
+    """Initialise an AFS partition on an ADFS hard disc image.
+
+    The partition's creation date, its user directories, the Passwords
+    file and any emplaced libraries are dated today, or as
+    ``--datestamp`` says (AFS keeps only the day). Given a fixed date,
+    the same command always writes the same bytes.
+    """
     from oaknut.adfs import ADFS
     from oaknut.afs.exceptions import AFSInitSpecError
     from oaknut.afs.wfsinit import AFSSizeSpec, InitSpec, UserSpec, initialise
 
+    date = _parse_afs_date(datestamp if datestamp is not None else "now")
     try:
         user_specs: list[UserSpec] = _parse_user_specs(users)
         user_specs = _apply_user_passwords(user_specs, user_passwords)
 
         init_kwargs: dict = {
             "disc_name": disc_name,
+            "date": date.date,
             "users": user_specs,
             "omit_builtins": frozenset(omit_users),
         }
@@ -418,7 +433,7 @@ def init(
             with adfs_disc.open_afs_partition() as afs_region:
                 for name in _expand_emplacements(emplacements):
                     try:
-                        replaced = emplace_library(afs_region, name)
+                        replaced = emplace_library(afs_region, name, date=date)
                     except (ValueError, FileNotFoundError) as exc:
                         raise click.ClickException(str(exc)) from exc
                     if replaced:
