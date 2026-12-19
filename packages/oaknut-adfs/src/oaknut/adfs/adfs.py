@@ -1207,8 +1207,10 @@ class ADFSPath(AcornPath):
         """Set the load address without rewriting the file data.
 
         Raises:
-            ADFSPathError: If the path doesn't exist.
+            ADFSPathError: If the path is root or doesn't exist.
         """
+        if self._path == "$":
+            raise ADFSPathError("Cannot set load address of root directory")
         self._adfs._set_load_address(self._path.split("."), address)
 
     @resolving_io
@@ -1216,8 +1218,10 @@ class ADFSPath(AcornPath):
         """Set the exec address without rewriting the file data.
 
         Raises:
-            ADFSPathError: If the path doesn't exist.
+            ADFSPathError: If the path is root or doesn't exist.
         """
+        if self._path == "$":
+            raise ADFSPathError("Cannot set exec address of root directory")
         self._adfs._set_exec_address(self._path.split("."), address)
 
     # --- Host filesystem transfer ---

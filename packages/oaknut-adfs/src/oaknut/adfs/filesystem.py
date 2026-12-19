@@ -238,8 +238,20 @@ class _ADFSMount(AcornWildcards):
             access=int(stat.access),
         )
 
-    def set_acorn_meta(self, path: str, meta: AcornMeta) -> None:
+    def _navigate_to_entry(self, path: str, change: str):
+        """The object at *path*, refusing the root, which has no directory entry.
+
+        *change* says what its entry was wanted for, for the message.
+        """
+        from oaknut.adfs.exceptions import ADFSPathError
+
         target = self._navigate(path)
+        if target.path == self.path_root():
+            raise ADFSPathError(f"cannot {change} the root directory")
+        return target
+
+    def set_acorn_meta(self, path: str, meta: AcornMeta) -> None:
+        target = self._navigate_to_entry(path, "set the attributes of")
         if meta.load_address is not None:
             target.set_load_address(meta.load_address)
         if meta.exec_address is not None:
@@ -269,7 +281,7 @@ class _ADFSMount(AcornWildcards):
         return (stat.load_address >> 8) & 0xFFF
 
     def set_filetype(self, path: str, filetype: int) -> None:
-        target = self._navigate(path)
+        target = self._navigate_to_entry(path, "set a filetype on")
         stat = target.stat()
         if is_datestamped(stat.load_address, stat.exec_address):
             date_high = stat.load_address & 0xFF  # preserve the existing date
@@ -283,7 +295,7 @@ class _ADFSMount(AcornWildcards):
         return decode_datestamp(stat.load_address, stat.exec_address)
 
     def set_datestamp(self, path: str, when: datetime) -> None:
-        target = self._navigate(path)
+        target = self._navigate_to_entry(path, "set a datestamp on")
         stat = target.stat()
         if is_datestamped(stat.load_address, stat.exec_address):
             filetype = (stat.load_address >> 8) & 0xFFF  # preserve the type
