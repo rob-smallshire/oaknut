@@ -286,7 +286,12 @@ def resolve_mount(
             if selector is None:
                 _warn_if_misplaced_selector(in_path, host)
             filesystem = create_filesystem(chosen.filesystem)
-            geometry = _geometry(filesystem, force_geometry, chosen.geometry)
+            # A forced geometry describes the whole disc, so it is in the
+            # host's terms, and a partition is found by way of it.
+            host_geometry = _geometry(
+                create_filesystem(host.filesystem), force_geometry, host.geometry
+            )
+            geometry = host_geometry if region is None else chosen.geometry
             if geometry is None and region is None:
                 # The whole-image host's geometry — a hard disc records its
                 # CHS only in the .dsc sidecar, not the content. (A reserved
@@ -309,8 +314,10 @@ def resolve_mount(
                 # A reserved region is a logical-sector run of the host;
                 # read it through the host geometry (a window on a linear
                 # host, de-interleaved on a floppy).
+                if force_geometry is not None:
+                    _check_geometry_reaches(host_geometry, force_geometry, chosen, region)
                 region_view = region_reader(
-                    reader, host.geometry, region.start_sector, region.num_sectors
+                    reader, host_geometry, region.start_sector, region.num_sectors
                 )
             mount = filesystem.open(region_view, geometry, surface=surface)
             chosen_name = chosen.filesystem
@@ -434,6 +441,17 @@ def _geometry(filesystem, force_geometry: str | None, proposed: Geometry | None)
     if force_geometry is None:
         return proposed
     return filesystem.geometry_grammar().parse(force_geometry)
+
+
+def _check_geometry_reaches(
+    geometry: Geometry, force_geometry: str, chosen: Identification, region: Partition
+) -> None:
+    """Refuse a forced geometry of a disc that ends before *region* does."""
+    if region.start_sector + region.num_sectors > geometry.num_sectors:
+        raise GeometryError(
+            f"geometry {force_geometry!r} is too small for this disc: "
+            f"its {chosen.partition.selector} partition ends beyond it"
+        )
 
 
 def _ambiguities(force_geometry: str | None, identification) -> tuple[Geometry, ...]:

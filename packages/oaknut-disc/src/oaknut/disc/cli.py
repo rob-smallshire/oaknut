@@ -49,7 +49,7 @@ from .cli_identify import (
     list_filesystems_command,
 )
 from .cli_paths import parse_compound_path
-from .mount import partition_selectors, resolve_mount, split_selector
+from .mount import ResolvedMount, partition_selectors, resolve_mount, split_selector
 
 # Natural, case-insensitive ordering for directory listings (``ls`` and
 # ``tree``). Display only — it never reorders what a command writes, just
@@ -609,27 +609,18 @@ def _build_tree_whole_image(
     """
     outer_filepath, _ = parse_compound_path(compound_path)
     image_root = tc.add_root(name=outer_filepath.name)
-    if force_filesystem is not None:
-        force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
-        _attach_volumes(compound_path, force, image_root, depth)
-        return
-    selectors = partition_selectors(outer_filepath)
-    multi = len(selectors) > 1
-    for selector in selectors:
-        parent = image_root.add_child(name=selector) if multi else image_root
-        _attach_volumes(f"{outer_filepath}:{selector}:", {}, parent, depth)
-
-
-def _attach_volumes(compound_path: str, force: dict, parent, depth: int | None) -> None:
-    """Attach each volume *compound_path* covers beneath *parent*.
-
-    A partition of several formatted volumes (both sides of a DFS disc)
-    gets a node per volume, named by the designation that addresses it;
-    a sole volume's contents attach straight to *parent*.
-    """
-    for volume, resolved, label in _volume_mounts(compound_path, force):
-        node = parent.add_child(name=volume.designation) if label else parent
-        mount = resolved.mount
+    force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
+    partition_nodes: dict[str, object] = {}
+    for covered in _covered_mounts(compound_path, force):
+        parent = image_root
+        if covered.prefix:
+            if covered.selector not in partition_nodes:
+                partition_nodes[covered.selector] = image_root.add_child(name=covered.selector)
+            parent = partition_nodes[covered.selector]
+        # A partition of several formatted volumes (both sides of a DFS disc)
+        # gets a node for each, named by the designation that addresses it.
+        node = parent.add_child(name=covered.volume.designation) if covered.label else parent
+        mount = covered.resolved.mount
         _attach_children_mount(mount, mount.path_root(), node, remaining=depth)
 
 
@@ -833,70 +824,47 @@ def _stat_disc(
 
     from .mount import split_selector
 
-    if force_filesystem is not None:
-        force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
-        sections = {}
-        for position, (volume, resolved, label) in enumerate(
-            _volume_mounts(compound_path, force), start=1
-        ):
-            if not label:
-                block = _partition_block(resolved.mount, force_filesystem.upper(), geometry=True)
-                return Reports(partition_1=Report(data=block))
-            block = _partition_block(resolved.mount, f"Drive {volume.designation}", geometry=True)
-            sections[f"volume_{position}"] = Report(data=block)
-        return Reports(sections)
-
+    force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
     selector, _ = split_selector(parse_compound_path(compound_path)[1])
-    selectors = partition_selectors(outer_filepath)
+    first_position = 1
+    if selector is not None and force_filesystem is None:
+        # Scoped to one partition, which keeps its position on the disc.
+        selectors = partition_selectors(outer_filepath)
+        first_position += selectors.index(selector) if selector in selectors else 0
 
-    if selector is not None:
-        # Scoped to one partition — a single block keyed by its position.
-        index = selectors.index(selector) if selector in selectors else 0
-        resolved = resolve_mount(compound_path)
-        block = _partition_block(resolved.mount, selector.upper(), geometry=True)
-        return Reports({f"partition_{index + 1}": Report(data=block)})
-
-    if len(selectors) == 1:
-        # A single partition may still expose several volumes — a
-        # double-sided DFS disc is two independent sides. List one block
-        # per volume, titled by the designation that addresses it (``:0`` /
-        # ``:2``); a sole undesignated volume keeps the flat summary.
-        # A blank back side is not a volume, so it is left out.
-        sections = {}
-        for position, (volume, resolved, label) in enumerate(
-            _volume_mounts(f"{outer_filepath}:{selectors[0]}:", {}), start=1
-        ):
-            if not label:
-                block = _partition_block(resolved.mount, selectors[0].upper(), geometry=True)
-                return Reports(partition_1=Report(data=block))
-            block = _partition_block(resolved.mount, f"Drive {volume.designation}", geometry=True)
-            sections[f"volume_{position}"] = Report(data=block)
-        return Reports(sections)
-
-    # Multi-partition: a disc envelope (host geometry) then one block per
-    # partition, with cylinder ranges accumulated from each slice's size.
     sections: dict = {}
-    host = resolve_mount(f"{outer_filepath}:{selectors[0]}:").mount
-    disc_geometry = host.disc_geometry() if isinstance(host, PhysicalGeometry) else None
-    if disc_geometry is not None:
-        sections["disc"] = Report(data=_disc_envelope(disc_geometry))
-    spc = disc_geometry.sectors_per_cylinder if disc_geometry else None
-
+    sectors_per_cylinder = None
     running_cylinder = 0
-    for position, selector_name in enumerate(selectors, start=1):
-        mount = (
-            host
-            if selector_name == selectors[0]
-            else resolve_mount(f"{outer_filepath}:{selector_name}:").mount
-        )
+    for covered in _covered_mounts(compound_path, force):
+        position = first_position + covered.partition_index
+        mount = covered.resolved.mount
+        if covered.label:
+            # A double-sided DFS disc is two independent sides: a block for
+            # each, titled by the designation that addresses it. A blank
+            # back side is not a volume, so it is left out.
+            title = f"Drive {covered.volume.designation}"
+            block = _partition_block(mount, title, geometry=True)
+            sections[f"volume_{len(sections) + 1}"] = Report(data=block)
+            continue
+        if not covered.several_partitions:
+            block = _partition_block(mount, covered.resolved.partition.upper(), geometry=True)
+            return Reports({f"partition_{position}": Report(data=block)})
+
+        # A partitioned disc: an envelope with the host's geometry, then a
+        # block per partition, with cylinder ranges accumulated from each
+        # slice's size.
+        if not sections and isinstance(mount, PhysicalGeometry):
+            disc_geometry = mount.disc_geometry()
+            if disc_geometry is not None:
+                sections["disc"] = Report(data=_disc_envelope(disc_geometry))
+                sectors_per_cylinder = disc_geometry.sectors_per_cylinder
         range_text = None
-        if spc:
-            cylinders = (mount.size_bytes() // SECTOR_SIZE) // spc
+        if sectors_per_cylinder:
+            cylinders = (mount.size_bytes() // SECTOR_SIZE) // sectors_per_cylinder
             range_text = f"cylinders {running_cylinder}-{running_cylinder + cylinders - 1}"
             running_cylinder += cylinders
-        block = _partition_block(
-            mount, f"Partition {position}: {selector_name.upper()}", range_text=range_text
-        )
+        title = f"Partition {position}: {covered.selector.upper()}"
+        block = _partition_block(mount, title, range_text=range_text)
         sections[f"partition_{position}"] = Report(data=block)
     return Reports(sections)
 
@@ -1097,45 +1065,14 @@ def find(compound_path: str, force_filesystem: str | None, force_geometry: str |
     from asyoulikeit import Overflow
     from asyoulikeit.tabular_data import Report, Reports, TableContent
 
-    from .mount import split_selector
-
     outer_filepath, pattern = parse_compound_path(compound_path)
     if not pattern:
         raise click.UsageError("PATTERN is required")
-    selector, bare_pattern = split_selector(pattern)
-
-    if selector is not None:
-        # An explicit prefix scopes the search to that one partition; the
-        # mount resolution validates it ("no such partition" otherwise).
-        selectors = [selector]
-        emit_prefix = True
-    elif force_filesystem is not None:
-        # Forcing opens the image as one filesystem, without identifying
-        # its partitions; search that one mount.
-        selectors = [""]
-        emit_prefix = False
-    else:
-        # No prefix: search every identified partition. A multi-partition
-        # image labels each hit with its selector so a result feeds back
-        # into a follow-up command unchanged; a single-partition image
-        # keeps bare paths.
-        selectors = partition_selectors(outer_filepath)
-        emit_prefix = len(selectors) > 1
-
     force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
     rows: list[dict] = []
-    for sel in selectors:
-        # Each formatted side of a double-sided disc is searched in turn,
-        # unless the pattern names one; its results carry the designation.
-        scope = f"{outer_filepath}:{sel}:{bare_pattern}" if sel else compound_path
-        for volume, resolved, _label in _volume_mounts(scope, force):
-            mount = resolved.mount
-            prefix = f"{sel}:" if emit_prefix else ""
-
-            def address(path, resolved=resolved, volume=volume, prefix=prefix):
-                return prefix + volume_address(resolved, volume, path)
-
-            _find_recursive(mount, mount.path_root(), resolved.path, address, rows)
+    for covered in _covered_mounts(compound_path, force):
+        mount = covered.resolved.mount
+        _find_recursive(mount, mount.path_root(), covered.resolved.path, covered.address, rows)
 
     table = TableContent(title="matches")
     # A matched path is atomic and often long; elide it rather than wrap.
@@ -1233,41 +1170,18 @@ def for_each(
     """
     from asyoulikeit.tabular_data import Report, Reports, TableContent
 
-    from .mount import split_selector
-
     outer_filepath, pattern = parse_compound_path(compound_path)
     if not pattern:
         raise click.UsageError("PATTERN is required")
-    selector, bare_pattern = split_selector(pattern)
-
-    if selector is not None:
-        selectors = [selector]
-        emit_prefix = True
-    elif force_filesystem is not None:
-        # Forcing opens the image as one filesystem; search that one mount.
-        selectors = [""]
-        emit_prefix = False
-    else:
-        selectors = partition_selectors(outer_filepath)
-        emit_prefix = len(selectors) > 1
-
     force = {"force_filesystem": force_filesystem, "force_geometry": force_geometry}
     rows: list[dict] = []
-    for sel in selectors:
-        # Each formatted side of a double-sided disc is visited in turn,
-        # unless the pattern names one. The command runs while that side's
-        # mount is open, since it reads the matched files.
-        scope = f"{outer_filepath}:{sel}:{bare_pattern}" if sel else compound_path
-        for volume, resolved, _label in _volume_mounts(scope, force):
-            mount = resolved.mount
-            prefix = f"{sel}:" if emit_prefix else ""
-
-            def address(path, resolved=resolved, volume=volume, prefix=prefix):
-                return prefix + volume_address(resolved, volume, path)
-
-            matches: list[tuple[str, object, str]] = []
-            _collect_matches(mount, mount.path_root(), resolved.path, address, matches)
-            rows.extend(_for_each_run(outer_filepath, matches, list(command_argv), mode))
+    for covered in _covered_mounts(compound_path, force):
+        # The command runs while the mount is open, since it reads the
+        # matched files.
+        mount = covered.resolved.mount
+        matches: list[tuple[str, object, str]] = []
+        _collect_matches(mount, mount.path_root(), covered.resolved.path, covered.address, matches)
+        rows.extend(_for_each_run(outer_filepath, matches, list(command_argv), mode))
 
     from asyoulikeit import Audience, Overflow
 
@@ -1597,6 +1511,58 @@ def _volume_mounts(compound_path: str, force: dict, *, writable: bool = False):
             yield volume, side, label(volume)
 
 
+@dataclass(frozen=True)
+class _CoveredMount:
+    """One volume of one partition of an image, with its open mount."""
+
+    #: The partition's selector, or empty if the path named none and the
+    #: image was not searched for partitions.
+    selector: str
+    #: Which of the partitions covered this is, from 0.
+    partition_index: int
+    #: Whether the walk covers more than one partition.
+    several_partitions: bool
+    #: What a path printed for this partition starts with: its selector,
+    #: where the path named it or there are others to tell it from.
+    prefix: str
+    volume: object
+    resolved: ResolvedMount
+    #: Names the drive when more than one volume is covered, else empty.
+    label: str
+
+    def address(self, path: str) -> str:
+        """*path* on this mount as one that reaches it from the image."""
+        return self.prefix + volume_address(self.resolved, self.volume, path)
+
+
+def _covered_mounts(compound_path: str, force: dict, *, every_partition: bool = True):
+    """Each volume of each partition *compound_path* covers, with its open mount.
+
+    The one walk over a whole image, so that what *force* asks for reaches
+    every mount. A path that names a partition (``image:afs:``) covers that
+    alone, and so does a forced filesystem, which opens the image as one
+    filesystem without looking for partitions. Otherwise the rest of the
+    path is applied to every partition, or with *every_partition* false to
+    the image's own. Each mount is closed once the caller moves on.
+    """
+    outer_filepath, inner_path = parse_compound_path(compound_path)
+    selector, bare_path = split_selector(inner_path)
+    if selector is not None or force["force_filesystem"] is not None or not every_partition:
+        scopes = [(selector or "", compound_path)]
+    else:
+        scopes = [
+            (each, f"{outer_filepath}:{each}:{bare_path}")
+            for each in partition_selectors(
+                outer_filepath, force.get("force_option", "--filesystem")
+            )
+        ]
+    several = len(scopes) > 1
+    for index, (each, scope) in enumerate(scopes):
+        prefix = f"{each}:" if several or selector is not None else ""
+        for volume, resolved, label in _volume_mounts(scope, force):
+            yield _CoveredMount(each, index, several, prefix, volume, resolved, label)
+
+
 def _existing_images(ctx, param, values: tuple[str, ...]) -> tuple[str, ...]:
     """Check each compound path in *values* names an image file that exists.
 
@@ -1710,26 +1676,19 @@ def _snapshot_image(compound_path: str, force: dict) -> dict[tuple[str, int], _C
     outer_filepath, inner_path = parse_compound_path(compound_path)
     if not outer_filepath.is_file():
         raise click.BadParameter(f"image {str(outer_filepath)!r} does not exist")
-    selector, _path = split_selector(inner_path)
-    if selector is None and not inner_path and force["force_filesystem"] is None:
-        selectors = partition_selectors(outer_filepath, force["force_option"])
-    else:
-        selectors = [selector or ""]
-
     volumes = {}
-    for index, each in enumerate(selectors):
-        scope = f"{outer_filepath}:{each}:" if len(selectors) > 1 else compound_path
-        for volume, resolved, _label in _volume_mounts(scope, force):
-            if resolved.path and not resolved.mount.exists(resolved.path):
-                raise FSError(f"path not found: {resolved.path}", exit_code=ExitCode.OS_FILE)
-            volumes["" if index == 0 else each, volume.surface] = _ComparedVolume(
-                selector=each or resolved.partition,
-                snapshot=take_snapshot(
-                    resolved.mount, resolved.path, filesystem=resolved.filesystem
-                ),
-                address=functools.partial(volume_address, resolved, volume),
-                noun=create_filesystem(resolved.filesystem).volume_noun,
-            )
+    # A path is to a directory of one partition, not a pattern to try on all.
+    for covered in _covered_mounts(compound_path, force, every_partition=not inner_path):
+        resolved, volume = covered.resolved, covered.volume
+        if resolved.path and not resolved.mount.exists(resolved.path):
+            raise FSError(f"path not found: {resolved.path}", exit_code=ExitCode.OS_FILE)
+        partition = "" if covered.partition_index == 0 else covered.selector
+        volumes[partition, volume.surface] = _ComparedVolume(
+            selector=covered.selector or resolved.partition,
+            snapshot=take_snapshot(resolved.mount, resolved.path, filesystem=resolved.filesystem),
+            address=functools.partial(volume_address, resolved, volume),
+            noun=create_filesystem(resolved.filesystem).volume_noun,
+        )
     return volumes
 
 
