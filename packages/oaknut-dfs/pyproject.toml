@@ -22,10 +22,10 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "oaknut-file==16.0.1",
-    "oaknut-discimage==16.0.1",
-    "oaknut-filesystem==16.0.1",
-    "oaknut-basic==16.0.1",
+    "oaknut-file==16.1.0",
+    "oaknut-discimage==16.1.0",
+    "oaknut-filesystem==16.1.0",
+    "oaknut-basic==16.1.0",
     "typename>=1.0.4",
 ]
 
@@ -33,7 +33,7 @@ dependencies = [
 # asyoulikeit) so this package can contribute `disc dfs` subcommands. The
 # library core never imports it, so a bare install stays CLI-free.
 [project.optional-dependencies]
-cli = ["oaknut-cli==16.0.1"]
+cli = ["oaknut-cli==16.1.0"]
 
 [project.urls]
 Homepage = "https://github.com/rob-smallshire/oaknut/tree/master/packages/oaknut-dfs"

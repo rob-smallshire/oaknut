@@ -38,7 +38,7 @@ from typing import Iterator, Optional
 
 from exit_codes import ExitCode
 
-__version__ = "16.0.1"
+__version__ = "16.1.0"
 
 __all__ = [
     "OaknutException",

@@ -19,7 +19,7 @@ classifiers = [
     "Topic :: System :: Filesystems",
 ]
 dependencies = [
-    "oaknut-file==16.0.1",
+    "oaknut-file==16.1.0",
 ]
 
 [project.urls]

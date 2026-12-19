@@ -1,6 +1,6 @@
 """Unified CLI for Acorn DFS, ADFS, and AFS disc images."""
 
-__version__ = "16.0.1"
+__version__ = "16.1.0"
 
 from oaknut.disc.cli import gather  # noqa: E402  (needs __version__ defined first)
 
