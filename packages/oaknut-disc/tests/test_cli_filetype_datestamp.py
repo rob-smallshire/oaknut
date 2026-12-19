@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 from oaknut.disc.cli import cli
 
@@ -177,6 +178,17 @@ class TestPutOverrides:
         )
         assert result.exit_code != 0
         assert "filetype" in result.output
+
+    @pytest.mark.parametrize("option", [("--filetype", "Text"), ("--datestamp", "2024-03-01")])
+    def test_a_refused_put_does_not_delete_the_file(
+        self, runner: CliRunner, dfs_image_filepath: Path, option
+    ):
+        before = dfs_image_filepath.read_bytes()
+        result = runner.invoke(
+            cli, ["put", "-f", f"{dfs_image_filepath}:$.HELLO", "-", *option], input="new"
+        )
+        assert result.exit_code != 0
+        assert dfs_image_filepath.read_bytes() == before
 
 
 class TestImportOverrides:
