@@ -1903,6 +1903,10 @@ def _put_target(
         parent = inner_path.rpartition(".")[0]
         parent = root if parent in ("", "$") else parent
         return mount.join(parent, name_option)
+    if "." not in inner_path:
+        # A bare name is a file at the top of the disc. Qualify it: on DFS a
+        # lone letter would otherwise read as a directory, not as $.Z.
+        return mount.join(root, inner_path)
     return inner_path
 
 
@@ -2346,7 +2350,7 @@ def cp(
     Source paths may contain the filesystem's wildcards (see ``disc
     describe-filesystem``) unless ``--no-wildcards`` is given; when a
     wildcard expands to multiple matches the destination must denote a
-    directory — either trailing ``/`` or an existing directory.
+    directory — a trailing ``/``, an existing directory, or ``$``.
     ``-r``/``--recursive`` copies a directory and everything under it,
     creating intermediate destination directories as needed.  Copies
     across DFS, ADFS, and AFS in any combination; load/exec addresses
