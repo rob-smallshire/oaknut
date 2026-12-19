@@ -21,13 +21,14 @@ from oaknut.dfs.catalogue import (
 from oaknut.dfs.catalogued_surface import CataloguedSurface
 from oaknut.dfs.formats import DiscFormat
 from oaknut.discimage.surface import DiscImage
-from oaknut.file import Access, AcornMeta, AcornPath, MetaFormat, resolving_io
+from oaknut.file import Access, AcornMeta, AcornPath, MetaFormat, names_parent, resolving_io
 from oaknut.file.host_bridge import (
     DEFAULT_EXPORT_META_FORMAT,
     DEFAULT_IMPORT_META_FORMATS,
     export_with_metadata,
     import_with_metadata,
 )
+from oaknut.filesystem import InvalidNameError
 
 if TYPE_CHECKING:
     from oaknut.dfs.exceptions import DFSValidationError
@@ -450,6 +451,11 @@ class DFSPath(AcornPath):
             FileNotFoundError: If this file doesn't exist.
         """
         target_path = target._path if isinstance(target, DFSPath) else target
+        new_name = target_path.rsplit(".", 1)[-1]
+        if names_parent(new_name):
+            raise InvalidNameError(
+                f"Filename '{new_name}' is reserved: it means the parent directory"
+            )
         self._dfs._catalogued_surface.catalogue.rename_file(self._path, target_path)
         return DFSPath(self._dfs, target_path)
 

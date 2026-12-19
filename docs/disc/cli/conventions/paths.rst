@@ -60,6 +60,11 @@ sidestep up and across: ``$.Games.^.Docs.ReadMe`` walks down into
 — useful as a single-string spelling of a file in a sibling
 directory.
 
+A few discs hold a file actually named ``^`` or, on ADFS, ``$``. Where
+there is such a file the path means that file, so ``$.^`` or ``$.$``
+reads, renames or removes it. ``disc mv`` will not give a file either
+name, except ``$`` on DFS and AFS, where it is an ordinary name.
+
 Filename component lengths vary by filing system: DFS allows up to 7
 characters per filename (and exactly one character for the directory
 prefix), while ADFS and AFS allow up to 10 characters per component

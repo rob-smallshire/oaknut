@@ -68,7 +68,7 @@ from oaknut.file.inf import (
     write_inf_file,
 )
 from oaknut.file.meta import AcornMeta
-from oaknut.file.path import AcornPath, resolving_io
+from oaknut.file.path import AcornPath, names_parent, resolving_io
 from oaknut.file.pieb import PIEB_ACCESS, PiEconetBridgeAccessConvention
 from oaknut.file.stat import Stat
 from oaknut.file.text_io import decode_text, encode_text
@@ -91,6 +91,7 @@ __all__ = [
     "PiEconetBridgeAccessConvention",
     "AcornMeta",
     "AcornPath",
+    "names_parent",
     "resolving_io",
     "copy_file",
     "BootOption",

@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING, Iterator, Sequence, Union
 
 from oaknut.afs.directory import AFS_NAME_GRAMMAR
 from oaknut.afs.exceptions import AFSDirectoryEntryExistsError, AFSPathError
-from oaknut.file import Access, AcornPath, resolving_io
+from oaknut.exception import ExitCode
+from oaknut.file import Access, AcornPath, names_parent, resolving_io
 from oaknut.file.host_bridge import (
     DEFAULT_EXPORT_META_FORMAT,
     DEFAULT_IMPORT_META_FORMATS,
@@ -352,7 +353,7 @@ class AFSPath(AcornPath):
         afs = self._require_afs()
         directory = afs._resolve_directory(self)
         for child_entry in directory:
-            yield self / child_entry.name
+            yield self._join_name(child_entry.name)
 
     # ------------------------------------------------------------------
     # Write path — phases 11-13
@@ -720,6 +721,11 @@ class AFSPath(AcornPath):
         if not target_path.is_absolute():
             raise AFSPathError(
                 f"rename target {target!r} must be an absolute path starting at {ROOT!r}"
+            )
+        if names_parent(target_path.name):
+            raise AFSPathError(
+                f"filename {target_path.name!r} is reserved: it means the parent directory",
+                exit_code=ExitCode.USAGE,
             )
         target_bound = AFSPath(target_path.parts, afs=afs)
 

@@ -34,9 +34,10 @@ def resolving_io(method: _F) -> _F:
     """Decorator: resolve ``^`` components before calling an I/O method.
 
     Wraps a path-class I/O method so any literal carets stored in
-    the path are collapsed via :meth:`AcornPath.resolve` before the
-    underlying body runs. If the path has no carets, the call goes
-    straight through.
+    the path are collapsed as :meth:`AcornPath.resolve` collapses them
+    before the underlying body runs, except one that names an object
+    on the disc. If the path has no carets, the call goes straight
+    through.
 
     Apply to every method on a concrete path class whose answer
     depends on the disc — :meth:`read_bytes`, :meth:`exists`,
@@ -47,12 +48,17 @@ def resolving_io(method: _F) -> _F:
 
     @wraps(method)
     def wrapper(self: AcornPath, *args, **kwargs):
-        resolved = self.resolve()
+        resolved = self._resolve_on_disc()
         if resolved is not self:
             return getattr(resolved, method.__name__)(*args, **kwargs)
         return method(self, *args, **kwargs)
 
     return wrapper  # type: ignore[return-value]
+
+
+def names_parent(name: str) -> bool:
+    """Whether the path component *name* is a ``^`` parent token (``^``, ``^^`` …)."""
+    return bool(name) and set(name) == {"^"}
 
 
 class AcornPath:
@@ -115,26 +121,41 @@ class AcornPath:
         per caret character. Carets that would walk past the root
         clamp at the root, mirroring :attr:`parent`'s behaviour.
 
-        Pure operation — does not touch the filesystem. ``^`` is
-        reserved Acorn syntax and cannot appear in a legitimate
-        on-disc name, so I/O methods call ``resolve()`` automatically
-        before reading or writing.
+        Pure operation — does not touch the filesystem. I/O methods
+        resolve carets themselves before reading or writing, with one
+        difference: a disc can hold an object really named ``^``, and
+        where it does the component means that object.
         """
-        resolved: list[str] = list(self._root_parts())
-        for part in self.parts[len(self._root_parts()) :]:
-            if set(part) == {"^"}:
-                for _ in part:
-                    if len(resolved) > len(self._root_parts()):
-                        resolved.pop()
-                    # else: clamp at root
-            else:
-                resolved.append(part)
-        if tuple(resolved) == self.parts:
+        return self._collapse(lambda directory, name: False)
+
+    def _resolve_on_disc(self) -> "AcornPath":
+        """:meth:`resolve`, keeping any caret component that names an object.
+
+        Otherwise an object so named, as found by listing its directory,
+        would stand for that directory's parent, and walking the disc
+        would never end.
+        """
+
+        def holds(directory: "AcornPath", name: str) -> bool:
+            return directory.is_dir() and any(child.name == name for child in directory.iterdir())
+
+        return self._collapse(holds)
+
+    def _collapse(self, is_object: "Callable[[AcornPath, str], bool]") -> "AcornPath":
+        """Collapse each caret component unless ``is_object(directory, component)``."""
+        root = self._root()
+        root_length = len(self._root_parts())
+        components = self.parts[root_length:]
+        if not any(names_parent(component) for component in components):
             return self
-        path = self._root()
-        for part in resolved[len(self._root_parts()) :]:
-            path = path._join_name(part)
-        return path
+        walked = [root]
+        for component in components:
+            if names_parent(component) and not is_object(walked[-1], component):
+                del walked[max(1, len(walked) - len(component)) :]
+            else:
+                walked.append(walked[-1]._join_name(component))
+        path = walked[-1]
+        return self if path.parts == self.parts else path
 
     def _root(self) -> "AcornPath":
         """Return the root path of the filesystem this path is bound to.

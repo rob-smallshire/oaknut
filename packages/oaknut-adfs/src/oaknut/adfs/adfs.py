@@ -72,7 +72,15 @@ from oaknut.adfs.new_map import (
 )
 from oaknut.discimage.surface import DiscImage, SurfaceSpec
 from oaknut.discimage.unified_disc import UnifiedDisc
-from oaknut.file import AccessContext, AcornMeta, AcornPath, MetaFormat, resolving_io
+from oaknut.exception import ExitCode
+from oaknut.file import (
+    AccessContext,
+    AcornMeta,
+    AcornPath,
+    MetaFormat,
+    names_parent,
+    resolving_io,
+)
 from oaknut.file.datestamp import encode_datestamp, is_datestamped
 from oaknut.file.host_bridge import (
     DEFAULT_EXPORT_META_FORMAT,
@@ -91,17 +99,30 @@ if TYPE_CHECKING:
 _name_key = ADFS_NAME_GRAMMAR.name_key
 
 
+def _is_path_token(name: str) -> bool:
+    """Whether a path takes *name* for the root (``$``) or a parent (``^``)."""
+    return name == "$" or names_parent(name)
+
+
 def _validate_adfs_leaf(name: str, grammar=ADFS_NAME_GRAMMAR) -> None:
     """Validate a *new* leaf name against *grammar*.
 
     Applied only when *creating* a name (write, mkdir, rename target) —
     never on navigation or read, so a byte-edited disc whose names break
-    these rules still lists and reads. Big directory discs pass the longer
+    these rules still lists and reads. ``$`` and the ``^`` tokens are
+    refused: the directory could store them, but a path would take them
+    for the root and the parent. Big directory discs pass the longer
     :data:`ADFS_BIG_NAME_GRAMMAR`. The grammar raises
     :class:`~oaknut.filesystem.InvalidNameError`; re-raise it as an
     :class:`ADFSPathError` keeping its exit code, so a refused name exits
     with ``USAGE`` on every filing system.
     """
+    if _is_path_token(name):
+        raise ADFSPathError(
+            f"Filename '{name}' is reserved: it means the "
+            f"{'root' if name == '$' else 'parent'} directory",
+            exit_code=ExitCode.USAGE,
+        )
     try:
         grammar.validate(name)
     except InvalidNameError as exc:
@@ -695,10 +716,14 @@ class ADFSPath(AcornPath):
 
     # --- Navigation ---
 
+    def __truediv__(self, name: str) -> ADFSPath:
+        # A leading $ is Acorn's absolute-path marker, so start again from
+        # the root. Anywhere else it is the name of an object.
+        if name == "$" or name.startswith("$."):
+            return AcornPath.__truediv__(self._root(), name[2:])
+        return AcornPath.__truediv__(self, name)
+
     def _join_name(self, name: str) -> ADFSPath:
-        if name == "$":
-            # Acorn absolute-path marker — reset to root.
-            return ADFSPath(self._adfs, "$")
         if self._path == "$":
             return ADFSPath(self._adfs, f"$.{name}")
         return ADFSPath(self._adfs, f"{self._path}.{name}")
@@ -846,7 +871,7 @@ class ADFSPath(AcornPath):
         """
         directory = self._resolve_as_directory()
         for entry in directory.entries:
-            yield self / entry.name
+            yield self._join_name(entry.name)
 
     # --- File operations ---
 
@@ -2489,6 +2514,7 @@ class ADFS:
             finding = self._stale_check_byte_finding(path, disc_address)
             if finding is not None:
                 errors.append(finding)
+            errors.extend(self._path_token_findings(path, disc_address))
         if self._map is None:
             errors.extend(self._truncation_findings(directories))
         return errors
@@ -2604,6 +2630,18 @@ class ADFS:
             lambda: self._dir_format.restore_check_byte(self._directory_sectors(disc_address)),
         )
         return finding
+
+    def _path_token_findings(self, path: str, disc_address: int) -> list[ADFSValidationError]:
+        """A finding for each object ADFS cannot reach for being named ``$`` or ``^``."""
+        return [
+            ADFSValidationError(
+                f"{path}.{entry.name}: ADFS cannot reach an object named "
+                f"'{entry.name}', which means the "
+                f"{'root' if entry.name == '$' else 'parent'} directory; rename it"
+            )
+            for entry in self._read_directory_at(disc_address).entries
+            if _is_path_token(entry.name)
+        ]
 
     def _directory_tree_errors(self) -> list["ADFSValidationError"]:
         """The defects that stop the directory tree being walked."""

@@ -213,6 +213,8 @@ Host filesystem helpers
 
 .. autofunction:: oaknut.file.resolving_io
 
+.. autofunction:: oaknut.file.names_parent
+
 
 Host filenames
 --------------
