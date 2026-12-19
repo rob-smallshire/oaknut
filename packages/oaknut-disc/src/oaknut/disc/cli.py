@@ -1877,10 +1877,8 @@ def _put_target(
     ``.``; a sidecar name is reduced to its leaf so a stored ``$.NAME``
     still lands as ``NAME`` in the chosen directory.
     """
-    from .mount import root_directory
-
     root = mount.path_root()
-    root_dest = inner_path in ("", root, root_directory(mount))
+    root_dest = inner_path in ("", root, mount.default_directory())
     existing_dir = (
         bool(inner_path)
         and not root_dest
@@ -1903,6 +1901,10 @@ def _put_target(
         parent = inner_path.rpartition(".")[0]
         parent = root if parent in ("", "$") else parent
         return mount.join(parent, name_option)
+    if "." not in inner_path:
+        # A bare name is a file at the top of the disc. Qualify it: on DFS a
+        # lone letter would otherwise read as a directory, not as $.Z.
+        return mount.join(root, inner_path)
     return inner_path
 
 
@@ -2251,8 +2253,11 @@ def mv(
     full ``IMAGE:INNER`` destination naming the same image, or — like
     rm's trailing paths — a bare in-image path that inherits the source's
     image and partition. A partition selector on the destination is
-    accepted only when it matches the source's; mv never moves across
-    partitions.
+    accepted only when it matches the source's, and likewise a side of a
+    double-sided DFS disc; mv never moves across partitions or sides.
+
+    A destination naming only the default directory (``$``) or the side
+    moves the file there under its own name.
 
     Renaming onto an existing destination fails unless ``-f``/``--force``
     is given, which removes the destination first and overwrites it.
@@ -2282,10 +2287,13 @@ def mv(
     ) as resolved:
         mount = resolved.mount
         bare_src = resolved.path
+        bare_dst = resolved.path_on_same_volume(bare_dst)
         # Pre-check existence so the "path not found" diagnostic carries
         # the user's original input rather than a library-internal leaf.
         if not mount.exists(bare_src):
             raise FSError(f"path not found: {bare_src}", exit_code=ExitCode.OS_FILE)
+        if bare_dst in ("", mount.default_directory()):
+            bare_dst = mount.join(mount.default_directory(), mount.stat(bare_src).name)
         # --force overwrites an existing destination: remove it first
         # (freeing its storage) so the rename has a clear target. Skip
         # when the destination *is* the source — there is nothing to
@@ -2346,7 +2354,7 @@ def cp(
     Source paths may contain the filesystem's wildcards (see ``disc
     describe-filesystem``) unless ``--no-wildcards`` is given; when a
     wildcard expands to multiple matches the destination must denote a
-    directory — either trailing ``/`` or an existing directory.
+    directory — a trailing ``/``, an existing directory, or ``$``.
     ``-r``/``--recursive`` copies a directory and everything under it,
     creating intermediate destination directories as needed.  Copies
     across DFS, ADFS, and AFS in any combination; load/exec addresses

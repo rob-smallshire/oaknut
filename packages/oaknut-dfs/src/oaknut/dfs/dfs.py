@@ -12,7 +12,12 @@ from typing import TYPE_CHECKING, Iterator, Union
 
 import oaknut.basic as basic
 from oaknut.dfs.access import ACORN_DFS_ACCESS
-from oaknut.dfs.catalogue import COMMAND_DIRECTORY_CHARS, DFS_NAME_GRAMMAR, FileEntry
+from oaknut.dfs.catalogue import (
+    COMMAND_DIRECTORY_CHARS,
+    DEFAULT_DIRECTORY,
+    DFS_NAME_GRAMMAR,
+    FileEntry,
+)
 from oaknut.dfs.catalogued_surface import CataloguedSurface
 from oaknut.dfs.formats import DiscFormat
 from oaknut.discimage.surface import DiscImage
@@ -638,7 +643,7 @@ class DFS:
         # would touch via _require_open.
         self._closed = False
         self._cs = catalogued_surface
-        self._current_directory = "$"  # Default directory
+        self._current_directory = DEFAULT_DIRECTORY
 
     @property
     def closed(self) -> bool:

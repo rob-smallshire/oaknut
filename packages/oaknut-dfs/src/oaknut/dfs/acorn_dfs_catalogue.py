@@ -388,7 +388,7 @@ class AcornDFSCatalogue(Catalogue):
         case-insensitive (a lower-case directory letter is accepted).
         """
         # Parse using base class helper
-        directory, filename = self._default_parse_filename(path, default_directory="$")
+        directory, filename = self._default_parse_filename(path)
 
         # Validate components (case-insensitively); store them as given.
         if verbatim:

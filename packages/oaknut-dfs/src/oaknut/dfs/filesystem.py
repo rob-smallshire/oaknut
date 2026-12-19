@@ -19,7 +19,7 @@ from collections.abc import Iterable
 
 from oaknut.dfs.access import ACORN_DFS_ACCESS
 from oaknut.dfs.acorn_dfs_catalogue import AcornDFSCatalogue
-from oaknut.dfs.catalogue import DFS_NAME_GRAMMAR, Mismatch
+from oaknut.dfs.catalogue import DEFAULT_DIRECTORY, DFS_NAME_GRAMMAR, Mismatch
 from oaknut.dfs.dfs import DFS
 from oaknut.dfs.watford_dfs_catalogue import WatfordDFSCatalogue
 from oaknut.discimage import BYTES_PER_SECTOR, DiscFormat, DiscImage, SurfaceSpec
@@ -194,6 +194,9 @@ class _DFSMount(AcornWildcards):
         # ``:$`` drills into the default directory's files.
         return ""
 
+    def default_directory(self) -> str:
+        return DEFAULT_DIRECTORY
+
     def _navigate(self, path: str):
         return self._dfs.path(path)
 
@@ -207,7 +210,7 @@ class _DFSMount(AcornWildcards):
         # in the default $ directory. Qualify it as $.NAME so write and
         # lookup agree (a bare "NAME" writes to $ but doesn't resolve back).
         if parent == "":
-            return f"$.{name}"
+            return f"{DEFAULT_DIRECTORY}.{name}"
         return (self._navigate(parent) / name).path
 
     def iter_entries(self, path: str) -> Iterable[Entry]:

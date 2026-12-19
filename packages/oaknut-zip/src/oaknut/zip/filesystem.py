@@ -361,6 +361,9 @@ class _ZipMount(AcornWildcards):
     def path_root(self) -> str:
         return ""
 
+    def default_directory(self) -> str:
+        return ""
+
     def stat(self, path: str) -> Entry:
         return self._node(path).entry()
 

@@ -90,6 +90,26 @@ class ResolvedMount:
             return (Volume("", 0),)
         return tuple(create_filesystem(self.filesystem).volumes(self.geometry))
 
+    def path_on_same_volume(self, inner_path: str) -> str:
+        """*inner_path* without any volume designation it starts with.
+
+        For a second path that must lie on the volume this one addressed.
+        Raises :class:`click.UsageError` when it designates another.
+        """
+        if self.geometry is None:
+            return inner_path
+        filesystem = create_filesystem(self.filesystem)
+        surface, _, path = filesystem.split_volume(inner_path, self.geometry)
+        opened = self.covered_volumes[0].surface
+        if path != inner_path and surface != opened:
+            raise click.UsageError(
+                f"source and destination must be on the same {filesystem.volume_noun}: "
+                f"the source is on "
+                f"{filesystem.designation_for(opened, self.geometry)}, the destination on "
+                f"{filesystem.designation_for(surface, self.geometry)}"
+            )
+        return path
+
     def close(self, *, save: bool = True) -> None:
         """Release the mount and its reader, saving a rewritten image.
 
@@ -355,20 +375,6 @@ def formatted_volumes(filesystem, reader, geometry: Geometry) -> list[Volume]:
     return found
 
 
-def root_directory(mount) -> str:
-    """The directory a path from the top of *mount* starts in.
-
-    Usually the root itself (ADFS ``$``). DFS has a nameless root holding
-    the directories ``$``, ``A``, …, so take the directory a root-level
-    name is joined into instead (``$``). A ZIP's root is nameless with
-    nothing implied, so this is empty there.
-    """
-    root = mount.path_root()
-    if root:
-        return root
-    return mount.join(root, "x").rpartition(".")[0]
-
-
 def _refuse_unnamed_volume(filesystem, volumes, mount, outer_filepath: Path, in_path: str) -> None:
     """Refuse a path that names none of an image's several *volumes*.
 
@@ -376,7 +382,7 @@ def _refuse_unnamed_volume(filesystem, volumes, mount, outer_filepath: Path, in_
     forms of address for each volume: the volume itself, and the path on
     it.
     """
-    path = in_path or f"{root_directory(mount)}…"
+    path = in_path or f"{mount.default_directory()}…"
     mount_close = getattr(mount, "close", None)
     if callable(mount_close):
         mount_close()

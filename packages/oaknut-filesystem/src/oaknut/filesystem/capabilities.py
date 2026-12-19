@@ -59,6 +59,21 @@ class Mount(Protocol):
         """The root path string (e.g. ``"$"`` for Acorn filesystems)."""
         ...
 
+    def default_directory(self) -> str:
+        """The directory a name belongs in when none is given.
+
+        Usually the root, but the two answer different questions: the root
+        is where a listing starts, this is where a write lands. The DFS
+        root is nameless and holds the directories ``$``, ``A``, …, of
+        which ``$`` is the default. Empty when a name at the top needs no
+        directory (ROMFS, ZIP).
+
+        It is always a valid destination, though it need not exist: a DFS
+        directory is only a prefix on the files that carry it. It is fixed,
+        not a current directory that ``*DIR`` would change.
+        """
+        ...
+
     def stat(self, path: str) -> Entry:
         """The :class:`Entry` for *path* (name, kind, length, full path)."""
         ...

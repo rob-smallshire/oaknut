@@ -225,6 +225,9 @@ class _ROMFSMount(AcornWildcards):
         # ROMFS is flat: a nameless root holding the files as siblings.
         return ""
 
+    def default_directory(self) -> str:
+        return ""
+
     def stat(self, path: str) -> Entry:
         if path == "":
             return Entry(name="", is_dir=True, length=0, path="")

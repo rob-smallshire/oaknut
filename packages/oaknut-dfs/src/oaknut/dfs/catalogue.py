@@ -9,6 +9,9 @@ from oaknut.discimage.surface import Surface
 from oaknut.file.integrity import assert_no_duplicate_names
 from oaknut.filesystem import NameGrammar
 
+#: The directory DFS assumes when a name gives none.
+DEFAULT_DIRECTORY = "$"
+
 #: The directories DFS commands (``*SAVE``, ``*DIR``, …) can name.
 COMMAND_DIRECTORY_CHARS = "$ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
@@ -485,7 +488,7 @@ class Catalogue(ABC):
         """
         pass
 
-    def _default_parse_filename(self, path: str, default_directory: str = "$") -> tuple[str, str]:
+    def _default_parse_filename(self, path: str) -> tuple[str, str]:
         """
         Default parsing logic: split on first dot, default to $ directory.
 
@@ -494,7 +497,7 @@ class Catalogue(ABC):
         if "." in path:
             directory, filename = path.split(".", 1)
             return directory, filename
-        return default_directory, path
+        return DEFAULT_DIRECTORY, path
 
     @property
     @abstractmethod

@@ -169,6 +169,9 @@ class _ADFSMount(AcornWildcards):
     def path_root(self) -> str:
         return "$"
 
+    def default_directory(self) -> str:
+        return self.path_root()
+
     def _navigate(self, path: str):
         return self._adfs.path(path)
 

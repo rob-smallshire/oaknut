@@ -235,7 +235,7 @@ def _collect(
     source = src_mount.stat(src_bare)
 
     # Is the destination a directory to copy "into", or the full target path?
-    dst_is_dir_like = into_directory or _path_is_existing_dir(dst_mount, dst_bare)
+    dst_is_dir_like = into_directory or _names_directory(dst_mount, dst_bare)
 
     if source.is_dir:
         if not recursive:
@@ -372,7 +372,7 @@ def _expand_glob(src_mount, src_bare: str) -> list[str]:
 
 def _check_dst_is_dir(mount, bare: str, into_directory: bool, *, required: bool) -> None:
     """Enforce the "destination must be a directory" rule."""
-    if into_directory or _path_is_existing_dir(mount, bare):
+    if into_directory or _names_directory(mount, bare):
         return
     if required:
         raise CopyError(
@@ -389,14 +389,14 @@ def _uses_dfs_paths(mount) -> bool:
     """Whether *mount* uses DFS's ``$.``-rooted, single-letter-directory paths.
 
     A copy flattens ADFS-style paths onto that model for a DFS destination,
-    but must not impose it on a filesystem that is merely *flat*. Path
-    joining is the filesystem's own concern, so ask the mount: a DFS-family
-    root-level name comes back ``$.``-prefixed, whereas a truly flat
-    filesystem (ROMFS) keeps it bare. Hierarchical filesystems are never DFS.
+    but must not impose it on a filesystem that is merely *flat*. A
+    DFS-family mount names a default directory for a root-level file,
+    whereas a truly flat filesystem (ROMFS) has none. Hierarchical
+    filesystems are never DFS.
     """
     if isinstance(mount, HierarchicalDirectories):
         return False
-    return mount.join(mount.path_root(), "x").startswith("$")
+    return bool(mount.default_directory())
 
 
 def _map_dst_path_for_dfs(path: str) -> str:
@@ -602,3 +602,12 @@ def _join(parent: str, leaf: str) -> str:
 
 def _path_is_existing_dir(mount, bare: str) -> bool:
     return mount.exists(bare) and mount.stat(bare).is_dir
+
+
+def _names_directory(mount, bare: str) -> bool:
+    """Whether a destination *bare* can only mean a directory to copy into.
+
+    The default directory always does, though it need not exist: a DFS
+    ``$`` with no files in it is not on the disc.
+    """
+    return bare in ("", mount.default_directory()) or _path_is_existing_dir(mount, bare)
