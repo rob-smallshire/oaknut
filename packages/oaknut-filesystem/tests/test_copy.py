@@ -12,7 +12,7 @@ from datetime import datetime
 
 import pytest
 from oaknut.adfs import ADFS, ADFS_E, ADFS_S
-from oaknut.dfs import DFS
+from oaknut.dfs import ACORN_DFS_80T_SINGLE_SIDED, DFS
 from oaknut.filesystem import (
     CopyError,
     apply_copy,
@@ -255,3 +255,19 @@ class TestTypedUndatedSource:
             assert dst.filetype("$.Prog") == 0xFFB
             # Dated as new — not the 1900 epoch a bare filetype would imply.
             assert dst.datestamp("$.Prog") >= before
+
+
+class TestUnusedDfsDollar:
+    """``$`` is a directory destination on a DFS disc with no files in it."""
+
+    def test_a_file_copied_to_dollar_keeps_its_name(self, tmp_path):
+        dest_filepath = tmp_path / "dest.ssd"
+        with DFS.create_file(dest_filepath, ACORN_DFS_80T_SINGLE_SIDED, title="DST"):
+            pass
+        with (
+            _adfs_mount(_source_image(tmp_path)) as src,
+            _dfs_mount(dest_filepath, writable=True) as dst,
+        ):
+            assert not dst.exists("$")
+            _copy(src, "$.Games.Elite", dst, "$")
+            assert dst.read_bytes("$.Elite") == b"elite"

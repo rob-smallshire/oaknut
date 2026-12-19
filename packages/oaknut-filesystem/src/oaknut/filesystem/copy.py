@@ -235,7 +235,7 @@ def _collect(
     source = src_mount.stat(src_bare)
 
     # Is the destination a directory to copy "into", or the full target path?
-    dst_is_dir_like = into_directory or _path_is_existing_dir(dst_mount, dst_bare)
+    dst_is_dir_like = into_directory or _names_directory(dst_mount, dst_bare)
 
     if source.is_dir:
         if not recursive:
@@ -372,7 +372,7 @@ def _expand_glob(src_mount, src_bare: str) -> list[str]:
 
 def _check_dst_is_dir(mount, bare: str, into_directory: bool, *, required: bool) -> None:
     """Enforce the "destination must be a directory" rule."""
-    if into_directory or _path_is_existing_dir(mount, bare):
+    if into_directory or _names_directory(mount, bare):
         return
     if required:
         raise CopyError(
@@ -602,3 +602,13 @@ def _join(parent: str, leaf: str) -> str:
 
 def _path_is_existing_dir(mount, bare: str) -> bool:
     return mount.exists(bare) and mount.stat(bare).is_dir
+
+
+def _names_directory(mount, bare: str) -> bool:
+    """Whether a destination *bare* can only mean a directory to copy into.
+
+    A DFS directory is a prefix on the files that carry it, so ``$`` does
+    not exist while no file does. It still names the default directory,
+    never a file.
+    """
+    return _path_is_existing_dir(mount, bare) or (bare == "$" and _uses_dfs_paths(mount))
