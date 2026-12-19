@@ -1,4 +1,4 @@
-"""Where ``mv`` puts a file: the default directory."""
+"""Where ``mv`` puts a file: the default directory, and sides (#104)."""
 
 from __future__ import annotations
 
@@ -32,11 +32,27 @@ def _mv(runner: CliRunner, *args):
     return runner.invoke(cli, ["mv", *map(str, args)])
 
 
-@pytest.mark.parametrize("destination", ["$"])
+@pytest.mark.parametrize("destination", ["$", "{image}::0.$", ":0.$", "{image}::0", ":0"])
 def test_to_the_default_directory_keeps_the_name(runner, dsd_filepath, destination):
     result = _mv(runner, f"{dsd_filepath}::0.A.OLD", destination.format(image=dsd_filepath))
     assert result.exit_code == 0, result.output
     assert _sides(dsd_filepath) == [{"$.OLD"}, {"A.OLD"}]
+
+
+@pytest.mark.parametrize("destination", ["{image}::2.A.NEW", ":2.A.NEW", "A.NEW"])
+def test_to_the_sources_own_side(runner, dsd_filepath, destination):
+    result = _mv(runner, f"{dsd_filepath}::2.A.OLD", destination.format(image=dsd_filepath))
+    assert result.exit_code == 0, result.output
+    assert _sides(dsd_filepath) == [{"A.OLD"}, {"A.NEW"}]
+
+
+@pytest.mark.parametrize("source, destination", [(":0", ":2"), (":2", ":0")])
+def test_to_the_other_side_is_refused(runner, dsd_filepath, source, destination):
+    result = _mv(runner, f"{dsd_filepath}:{source}.A.OLD", f"{destination}.A.NEW")
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit), result.exception
+    assert f"must be on the same side: the source is on {source}" in result.output
+    assert _sides(dsd_filepath) == [{"A.OLD"}, {"A.OLD"}]
 
 
 def test_force_replaces_the_file_of_that_name_in_the_default_directory(runner, dsd_filepath):

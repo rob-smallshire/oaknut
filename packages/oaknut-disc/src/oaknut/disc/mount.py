@@ -90,6 +90,26 @@ class ResolvedMount:
             return (Volume("", 0),)
         return tuple(create_filesystem(self.filesystem).volumes(self.geometry))
 
+    def path_on_same_volume(self, inner_path: str) -> str:
+        """*inner_path* without any volume designation it starts with.
+
+        For a second path that must lie on the volume this one addressed.
+        Raises :class:`click.UsageError` when it designates another.
+        """
+        if self.geometry is None:
+            return inner_path
+        filesystem = create_filesystem(self.filesystem)
+        surface, _, path = filesystem.split_volume(inner_path, self.geometry)
+        opened = self.covered_volumes[0].surface
+        if path != inner_path and surface != opened:
+            raise click.UsageError(
+                f"source and destination must be on the same {filesystem.volume_noun}: "
+                f"the source is on "
+                f"{filesystem.designation_for(opened, self.geometry)}, the destination on "
+                f"{filesystem.designation_for(surface, self.geometry)}"
+            )
+        return path
+
     def close(self, *, save: bool = True) -> None:
         """Release the mount and its reader, saving a rewritten image.
 

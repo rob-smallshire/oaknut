@@ -2253,10 +2253,10 @@ def mv(
     full ``IMAGE:INNER`` destination naming the same image, or — like
     rm's trailing paths — a bare in-image path that inherits the source's
     image and partition. A partition selector on the destination is
-    accepted only when it matches the source's; mv never moves across
-    partitions.
+    accepted only when it matches the source's, and likewise a side of a
+    double-sided DFS disc; mv never moves across partitions or sides.
 
-    A destination naming only the default directory (``$``)
+    A destination naming only the default directory (``$``) or the side
     moves the file there under its own name.
 
     Renaming onto an existing destination fails unless ``-f``/``--force``
@@ -2287,6 +2287,7 @@ def mv(
     ) as resolved:
         mount = resolved.mount
         bare_src = resolved.path
+        bare_dst = resolved.path_on_same_volume(bare_dst)
         # Pre-check existence so the "path not found" diagnostic carries
         # the user's original input rather than a library-internal leaf.
         if not mount.exists(bare_src):
