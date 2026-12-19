@@ -1877,10 +1877,8 @@ def _put_target(
     ``.``; a sidecar name is reduced to its leaf so a stored ``$.NAME``
     still lands as ``NAME`` in the chosen directory.
     """
-    from .mount import root_directory
-
     root = mount.path_root()
-    root_dest = inner_path in ("", root, root_directory(mount))
+    root_dest = inner_path in ("", root, mount.default_directory())
     existing_dir = (
         bool(inner_path)
         and not root_dest
@@ -2258,6 +2256,9 @@ def mv(
     accepted only when it matches the source's; mv never moves across
     partitions.
 
+    A destination naming only the default directory (``$``)
+    moves the file there under its own name.
+
     Renaming onto an existing destination fails unless ``-f``/``--force``
     is given, which removes the destination first and overwrites it.
     """
@@ -2290,6 +2291,8 @@ def mv(
         # the user's original input rather than a library-internal leaf.
         if not mount.exists(bare_src):
             raise FSError(f"path not found: {bare_src}", exit_code=ExitCode.OS_FILE)
+        if bare_dst in ("", mount.default_directory()):
+            bare_dst = mount.join(mount.default_directory(), mount.stat(bare_src).name)
         # --force overwrites an existing destination: remove it first
         # (freeing its storage) so the rename has a clear target. Skip
         # when the destination *is* the source — there is nothing to

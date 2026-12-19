@@ -389,14 +389,14 @@ def _uses_dfs_paths(mount) -> bool:
     """Whether *mount* uses DFS's ``$.``-rooted, single-letter-directory paths.
 
     A copy flattens ADFS-style paths onto that model for a DFS destination,
-    but must not impose it on a filesystem that is merely *flat*. Path
-    joining is the filesystem's own concern, so ask the mount: a DFS-family
-    root-level name comes back ``$.``-prefixed, whereas a truly flat
-    filesystem (ROMFS) keeps it bare. Hierarchical filesystems are never DFS.
+    but must not impose it on a filesystem that is merely *flat*. A
+    DFS-family mount names a default directory for a root-level file,
+    whereas a truly flat filesystem (ROMFS) has none. Hierarchical
+    filesystems are never DFS.
     """
     if isinstance(mount, HierarchicalDirectories):
         return False
-    return mount.join(mount.path_root(), "x").startswith("$")
+    return bool(mount.default_directory())
 
 
 def _map_dst_path_for_dfs(path: str) -> str:
@@ -607,8 +607,7 @@ def _path_is_existing_dir(mount, bare: str) -> bool:
 def _names_directory(mount, bare: str) -> bool:
     """Whether a destination *bare* can only mean a directory to copy into.
 
-    A DFS directory is a prefix on the files that carry it, so ``$`` does
-    not exist while no file does. It still names the default directory,
-    never a file.
+    The default directory always does, though it need not exist: a DFS
+    ``$`` with no files in it is not on the disc.
     """
-    return _path_is_existing_dir(mount, bare) or (bare == "$" and _uses_dfs_paths(mount))
+    return bare in ("", mount.default_directory()) or _path_is_existing_dir(mount, bare)

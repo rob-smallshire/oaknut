@@ -220,6 +220,9 @@ class _TypedUndatedSource:
     def path_root(self) -> str:
         return ""
 
+    def default_directory(self) -> str:
+        return ""
+
     def join(self, parent: str, leaf: str) -> str:
         return f"{parent}.{leaf}" if parent else leaf
 

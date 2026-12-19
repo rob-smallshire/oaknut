@@ -125,6 +125,9 @@ class _AFSMount(AcornWildcards):
     def path_root(self) -> str:
         return "$"
 
+    def default_directory(self) -> str:
+        return self.path_root()
+
     def _navigate(self, path: str):
         root = self._afs.root
         stripped = path.strip()

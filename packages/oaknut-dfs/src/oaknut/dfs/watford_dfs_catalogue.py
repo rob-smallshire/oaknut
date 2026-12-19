@@ -855,7 +855,7 @@ class WatfordDFSCatalogue(Catalogue):
             ParsedFilename with directory and filename components
         """
         # Parse using base class helper
-        directory, filename = self._default_parse_filename(path, default_directory="$")
+        directory, filename = self._default_parse_filename(path)
 
         # Validate components (case-insensitively); store them as given —
         # DFS preserves case and folds only when matching.
