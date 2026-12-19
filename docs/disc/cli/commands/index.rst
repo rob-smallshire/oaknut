@@ -89,6 +89,11 @@ Inspection
 
    .. cli-example:: cmd_validate
 
+.. oaknut-command:: oaknut.disc.cli:compare
+   :prog: disc compare
+
+   .. cli-example:: cmd_compare
+
 .. oaknut-command:: oaknut.disc.cli:repair
    :prog: disc repair
 

@@ -7,12 +7,16 @@ for the design rationale.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import click
+from asyoulikeit import ByAudience
 from asyoulikeit.cli import (
     describe_formatter_command,
     describe_report_command,
@@ -36,6 +40,7 @@ from oaknut.cli import (
     use_plain_help,
 )
 from oaknut.file.exceptions import FSError
+from oaknut.filesystem import Aspect
 
 from . import __version__
 from .cli_identify import (
@@ -44,7 +49,7 @@ from .cli_identify import (
     list_filesystems_command,
 )
 from .cli_paths import parse_compound_path
-from .mount import partition_selectors, resolve_mount
+from .mount import partition_selectors, resolve_mount, split_selector
 
 # Natural, case-insensitive ordering for directory listings (``ls`` and
 # ``tree``). Display only — it never reorders what a command writes, just
@@ -245,6 +250,12 @@ def source_dest_force_options(func):
     """
     func = _force_option_pair(func, prefix="source-", image="the source image(s)")
     return _force_option_pair(func, prefix="dest-", image="the destination image")
+
+
+def _compare_force_options(func):
+    """Add ``--left-*`` and ``--right-*`` overrides for ``disc compare``."""
+    func = _force_option_pair(func, prefix="left-", image="LEFT")
+    return _force_option_pair(func, prefix="right-", image="RIGHT")
 
 
 #: How to read the 32-bit load/exec fields for display. On most Acorn
@@ -1669,6 +1680,197 @@ def validate(compound_path: str, force_filesystem: str | None, force_geometry: s
     plural = "" if len(findings) == 1 else "s"
     click.echo(f"{len(findings)} error{plural} found", err=True)
     raise SystemExit(int(ExitCode.DATA_ERR))
+
+
+#: ``disc compare``'s exit code for images that differ, as for ``cmp`` and
+#: ``diff``. Every failure exits with something else.
+_DIFFERENT = 1
+
+
+@dataclass(frozen=True)
+class _ComparedVolume:
+    """One volume of an image being compared, read and closed."""
+
+    selector: str
+    snapshot: object
+    #: Turns a path on the volume into one reaching it from the image.
+    address: Callable[[str], str]
+    noun: str
+
+
+def _snapshot_image(compound_path: str, force: dict) -> dict[tuple[str, int], _ComparedVolume]:
+    """A snapshot of each volume *compound_path* covers.
+
+    Every partition and side, unless the path names one. They are keyed
+    by partition (empty for the image's own) and surface, to be matched
+    with those of another image.
+    """
+    from oaknut.filesystem import create_filesystem, take_snapshot
+
+    outer_filepath, inner_path = parse_compound_path(compound_path)
+    if not outer_filepath.is_file():
+        raise click.BadParameter(f"image {str(outer_filepath)!r} does not exist")
+    selector, _path = split_selector(inner_path)
+    if selector is None and not inner_path and force["force_filesystem"] is None:
+        selectors = partition_selectors(outer_filepath, force["force_option"])
+    else:
+        selectors = [selector or ""]
+
+    volumes = {}
+    for index, each in enumerate(selectors):
+        scope = f"{outer_filepath}:{each}:" if len(selectors) > 1 else compound_path
+        for volume, resolved, _label in _volume_mounts(scope, force):
+            if resolved.path and not resolved.mount.exists(resolved.path):
+                raise FSError(f"path not found: {resolved.path}", exit_code=ExitCode.OS_FILE)
+            volumes["" if index == 0 else each, volume.surface] = _ComparedVolume(
+                selector=each or resolved.partition,
+                snapshot=take_snapshot(
+                    resolved.mount, resolved.path, filesystem=resolved.filesystem
+                ),
+                address=functools.partial(volume_address, resolved, volume),
+                noun=create_filesystem(resolved.filesystem).volume_noun,
+            )
+    return volumes
+
+
+def _compare_images(left: dict, right: dict, ignore) -> list:
+    """The differences between two images' volumes, with whole-image paths."""
+    from oaknut.filesystem import Difference, compare_snapshots
+
+    if len(left) == len(right) == 1:
+        # One volume each, so they are compared whichever they are.
+        right = dict(zip(left, right.values()))
+    partitions = [{partition for partition, _surface in image} for image in (left, right)]
+    has_partitions = len(partitions[0] | partitions[1]) > 1
+    differences = []
+    for key in sorted({*left, *right}):
+        ours, theirs = left.get(key), right.get(key)
+        present = ours or theirs
+        prefix = f"{present.selector}:" if has_partitions else ""
+        if ours is None or theirs is None:
+            # A partition both images have is only missing a side of it.
+            is_shared = key[0] in partitions[0] & partitions[1]
+            differences.append(
+                Difference(
+                    prefix + present.address(""),
+                    present.noun if is_shared else "partition",
+                    "present" if ours else "",
+                    "present" if theirs else "",
+                )
+            )
+            continue
+        differences += [
+            replace(found, path=prefix + ours.address(found.path))
+            for found in compare_snapshots(ours.snapshot, theirs.snapshot, ignore=ignore)
+        ]
+    return differences
+
+
+def _exit_as_flagged(func):
+    """Exit with the code a command left in ``ctx.meta``, once its report is out."""
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        func(*args, **kwargs)
+        code = click.get_current_context().meta.get(_EXIT_CODE_KEY)
+        if code is not None:
+            raise SystemExit(code)
+
+    return wrapper
+
+
+_EXIT_CODE_KEY = "oaknut.disc.exit_code"
+
+
+@cli.command()
+@click.argument("left", metavar="LEFT")
+@click.argument("right", metavar="RIGHT")
+@click.option(
+    "--ignore",
+    "ignored",
+    multiple=True,
+    type=click.Choice([aspect.value for aspect in Aspect]),
+    help="Leave this out of the comparison. Repeat for several.",
+)
+@_exit_as_flagged
+@report_output(reports={"differences": "Each difference, with the value on either side."})
+@_compare_force_options
+def compare(
+    left: str,
+    right: str,
+    ignored: tuple[str, ...],
+    left_force_filesystem: str | None,
+    left_force_geometry: str | None,
+    right_force_filesystem: str | None,
+    right_force_geometry: str | None,
+):
+    """Say whether two disc images are equivalent.
+
+    Images are equivalent when nobody using them could tell them apart,
+    even if their bytes differ. Files and directories are compared by
+    name, contents, load and execution address (or filetype), access and
+    date; the disc by its title and boot option; and an AFS partition by
+    its creation date and user accounts as well. Directory sequence
+    numbers, free space, the size of the disc, where files lie on it and
+    the order they were written in are never compared.
+
+    Prints nothing and exits 0 when the images are equivalent. Otherwise
+    lists the differences, one to a row, and exits 1. Any other exit code
+    means that the comparison could not be made.
+
+    ``LEFT`` and ``RIGHT`` may each be a whole image, which covers every
+    side and partition; one side (``game.dsd::2``); one partition
+    (``server.dat:afs:``); or a file or directory. Two directories are
+    compared by what is in them.
+
+    ``--ignore`` leaves something out, and can be repeated: ``--ignore
+    dates --ignore access``. Two different filesystems are themselves a
+    difference; with ``--ignore filesystem`` the attributes that both
+    record are compared.
+
+    A path is the one on ``LEFT``, or on ``RIGHT`` for something that only
+    ``RIGHT`` has. A user's password is compared but never shown.
+    """
+    from asyoulikeit import Overflow
+    from asyoulikeit.tabular_data import Report, Reports, TableContent
+
+    try:
+        snapshots = [
+            _snapshot_image(
+                path,
+                {
+                    "force_filesystem": filesystem,
+                    "force_geometry": geometry,
+                    "force_option": f"--{side}-filesystem",
+                },
+            )
+            for side, path, filesystem, geometry in (
+                ("left", left, left_force_filesystem, left_force_geometry),
+                ("right", right, right_force_filesystem, right_force_geometry),
+            )
+        ]
+    except click.ClickException as exc:
+        if exc.exit_code == _DIFFERENT:
+            exc.exit_code = int(ExitCode.DATA_ERR)
+        raise
+    differences = _compare_images(*snapshots, {Aspect(value) for value in ignored})
+    if not differences:
+        return None
+
+    table = TableContent(title="differences")
+    table.add_column("path", "Path", header=True, overflow=Overflow.ELIDE_MIDDLE)
+    table.add_column("attribute", "Attribute")
+    table.add_column("left", "Left")
+    table.add_column("right", "Right")
+    for found in differences:
+        table.add_row(
+            path=ByAudience(machine=found.path, human=found.path or "(disc)"),
+            attribute=found.attribute,
+            left=found.left,
+            right=found.right,
+        )
+    click.get_current_context().meta[_EXIT_CODE_KEY] = _DIFFERENT
+    return Reports(differences=Report(data=table))
 
 
 @cli.command()

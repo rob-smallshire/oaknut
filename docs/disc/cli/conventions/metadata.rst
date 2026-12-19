@@ -411,6 +411,10 @@ a fixed date. ``afs init --datestamp`` also sets the creation date of the
 AFS partition, which nothing else can change. On AFS, ``put`` takes
 ``--datestamp`` along with ``--load`` and ``--exec``.
 
+To check a rebuilt image against an earlier one, use ``disc compare``. It
+ignores what nobody using the disc would see, such as directory sequence
+numbers, which can change from one version of ``disc`` to the next.
+
 Across the host boundary a datestamp travels as the host object's
 modification time, the stored value read as UTC with no shift:
 

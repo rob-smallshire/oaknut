@@ -23,10 +23,12 @@ from oaknut.afs.afs import AFS as _AFSRegion
 from oaknut.afs.directory import AFS_NAME_GRAMMAR
 from oaknut.afs.exceptions import AFSInfoSectorError
 from oaknut.afs.info_sector import INFO_SECTOR_SIZE, MAGIC, InfoSector
+from oaknut.afs.passwords import PASSWORDS_FILENAME
 from oaknut.discimage import BYTES_PER_SECTOR, DiscImage, SurfaceSpec, UnifiedDisc
 from oaknut.file import AcornMeta
 from oaknut.filesystem import (
     WINCHESTER,
+    Aspect,
     Confidence,
     Entry,
     Filesystem,
@@ -36,6 +38,7 @@ from oaknut.filesystem import (
     Identification,
     ImageReader,
     Rejection,
+    VolumeFact,
     describe_bytes,
 )
 from oaknut.filesystem.wildcards import ACORN_WILDCARDS, AcornWildcards
@@ -90,7 +93,7 @@ class _AFSMount(AcornWildcards):
     """A :class:`~oaknut.filesystem.Mount` over an AFS region.
 
     Implements the core plus ``HierarchicalDirectories``,
-    ``AcornMetadata`` and ``UserDatabase``.
+    ``AcornMetadata``, ``UserDatabase`` and ``VolumeFacts``.
     """
 
     #: How this filing system's access maps to and from the canonical word.
@@ -336,6 +339,35 @@ class _AFSMount(AcornWildcards):
     # -- UserDatabase --
     def user_names(self) -> tuple[str, ...]:
         return tuple(record.full_id for record in self._afs.users)
+
+    # -- VolumeFacts --
+    def volume_facts(self) -> tuple[VolumeFact, ...]:
+        facts = [
+            VolumeFact("creation date", self._afs.info_sector.date.date.isoformat(), Aspect.DATES)
+        ]
+        for record in sorted(self._afs.users.active, key=lambda record: record.full_id):
+            user = f"user {record.full_id}"
+            facts.append(VolumeFact(user, "present", Aspect.USERS))
+            for name, value in (
+                ("password", record.password),
+                ("quota", str(record.free_space)),
+                ("system privilege", "yes" if record.is_system else "no"),
+                ("privileges locked", "yes" if record.is_privileges_locked else "no"),
+                ("boot option", record.boot_option.name),
+            ):
+                facts.append(
+                    VolumeFact(
+                        f"{user} {name}",
+                        value,
+                        Aspect.USERS,
+                        about=user,
+                        is_secret=name == "password",
+                    )
+                )
+        return tuple(facts)
+
+    def files_holding_facts(self) -> tuple[str, ...]:
+        return (f"{self.path_root()}.{PASSWORDS_FILENAME}",)
 
 
 class AFS(Filesystem):

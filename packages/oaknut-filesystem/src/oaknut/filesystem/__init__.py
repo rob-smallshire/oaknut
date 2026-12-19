@@ -16,6 +16,7 @@ tree — depending on, and importing, no concrete filesystem package.
 from oaknut.filesystem.beebscsi import BeebScsiConfig, geometry_from_cfg
 from oaknut.filesystem.capabilities import (
     AcornMetadata,
+    Aspect,
     Bootable,
     Compactable,
     Datestamped,
@@ -41,9 +42,17 @@ from oaknut.filesystem.capabilities import (
     Titled,
     UserDatabase,
     Validatable,
+    VolumeFact,
+    VolumeFacts,
     WildcardMatching,
     WildcardSyntax,
     fix_of,
+)
+from oaknut.filesystem.compare import (
+    Difference,
+    Snapshot,
+    compare_snapshots,
+    take_snapshot,
 )
 from oaknut.filesystem.coordinator import (
     create_filesystem,
@@ -113,6 +122,13 @@ from oaknut.filesystem.reader import ImageReader, ImageSource, reader_for
 __version__ = "16.0.1"
 
 __all__ = [
+    "Aspect",
+    "Difference",
+    "Snapshot",
+    "VolumeFact",
+    "VolumeFacts",
+    "compare_snapshots",
+    "take_snapshot",
     # copying
     "CopyError",
     "CopyPlan",
