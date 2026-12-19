@@ -52,3 +52,14 @@ def test_import_warns_on_a_crc_mismatch(runner: CliRunner, tmp_path):
     assert result.exit_code == 0, result.output
     assert "CRC32 00000000 does not match" in result.output
     assert _run(runner, "cat", f"{dest}:$.F") == "hello"
+
+
+def test_exporting_a_whole_afs_partition_writes_its_drive_file(tmp_path):
+    """An AFS root has no directory entry, so no access to record."""
+    from tests.fixtures import REFERENCE_IMAGES_DIRPATH
+
+    image_filepath = REFERENCE_IMAGES_DIRPATH / "l3fs" / "l3fs-wfsinit.dat"
+    result = CliRunner().invoke(cli, ["export", f"{image_filepath}:afs:", str(tmp_path / "out")])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "out" / "Passwords").is_file()
+    assert "TITLE=" in (tmp_path / "out.inf").read_text()

@@ -215,6 +215,8 @@ class _AFSMount(AcornWildcards):
 
     # -- AcornMetadata --
     def acorn_meta(self, path: str) -> AcornMeta:
+        if self._is_root(path):
+            return AcornMeta()  # the root has no directory entry to hold any
         stat = self._navigate(path).stat()
         return AcornMeta(
             load_address=stat.load_address,
