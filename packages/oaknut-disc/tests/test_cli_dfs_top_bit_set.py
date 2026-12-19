@@ -19,10 +19,6 @@ _AMX_DIRPATH = REFERENCE_IMAGES_DIRPATH / "amx-pagemaker"
 PROGRAM_FILEPATH = _AMX_DIRPATH / "amx-pagemaker-plus.ssd"
 FONTS_FILEPATH = _AMX_DIRPATH / "amx-pagemaker-plus-fonts.ssd"
 
-_names_not_matched = pytest.mark.xfail(
-    strict=True, reason="oaknut keeps the top bit of a DFS filename character, which DFS ignores"
-)
-
 
 def _run(*args) -> str:
     result = CliRunner().invoke(cli, [str(arg) for arg in args])
@@ -59,7 +55,6 @@ class TestColouredTitle:
 
 
 class TestHiddenFilenames:
-    @_names_not_matched
     @pytest.mark.parametrize(
         "image_filepath, name",
         [
@@ -72,12 +67,70 @@ class TestHiddenFilenames:
         assert name in _find(image_filepath, "*")
         _run("stat", f"{image_filepath}:{name}")
 
-    @_names_not_matched
     def test_the_boot_file_is_read(self):
         assert _run("cat", f"{PROGRAM_FILEPATH}:$.!BOOT").replace("\r", "\n") == 'CH."CONTROL"\n'
 
-    @_names_not_matched
     def test_the_whole_disc_is_copied(self, tmp_path):
         copy_filepath = tmp_path / "copy.ssd"
         _run("create", copy_filepath, "--geometry", "40t-ss")
         _run("cp", "-r", f"{PROGRAM_FILEPATH}:", f"{copy_filepath}:")
+        hidden_paths = {"$.!BOOT", "O.MODEC"}
+        assert hidden_paths <= _find(copy_filepath, "*")
+
+
+def _name_bytes(image_filepath: Path) -> dict[str, int]:
+    """The first stored byte of each file's name, by its plain path."""
+    data = image_filepath.read_bytes()
+    fields = [data[offset : offset + 8] for offset in range(8, 8 + data[0x105], 8)]
+    return {
+        f"{chr(field[7] & 0x7F)}.{bytes(b & 0x7F for b in field[:7]).decode().rstrip()}": field[0]
+        for field in fields
+    }
+
+
+class TestHiddenMarksAreKept:
+    """What DFS 0.90 and 2.26 do, as seen on both running in an emulator."""
+
+    @pytest.fixture
+    def image_filepath(self, tmp_path) -> Path:
+        image_filepath = tmp_path / "disc.ssd"
+        image_filepath.write_bytes(PROGRAM_FILEPATH.read_bytes())
+        return image_filepath
+
+    def test_deleting_another_file_only_closes_up_the_catalogue(self, image_filepath):
+        before = image_filepath.read_bytes()
+        _run("rm", f"{image_filepath}:D.STARS")
+        after = image_filepath.read_bytes()
+
+        offset = before.index(b"STARS  D")
+        end = 8 + before[0x105]  # the slots beyond the last entry hold old bytes
+        names = before[:offset] + before[offset + 8 : end]
+        assert after[: len(names)] == names
+        details = before[0x108 : 0x100 + offset] + before[0x108 + offset : 0x100 + end]
+        assert after[0x108 : 0x108 + len(details)] == details
+        assert after[0x100:0x104] == before[0x100:0x104]  # the title's last colour code
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            ("rm", "{}:D.STARS"),
+            ("compact", "{}"),
+            ("chmod", "{}:$.!BOOT", "L"),
+            ("set-load", "{}:$.!BOOT", "0x1900"),
+            ("mv", "{}:$.MENU", "$.OTHER"),
+        ],
+        ids=lambda command: command[0],
+    )
+    def test_a_rewritten_catalogue_keeps_them(self, image_filepath, command):
+        _run("rm", f"{image_filepath}:$.4080")  # so that compact has a gap to close
+        _run(*(word.format(image_filepath) for word in command))
+        names = _name_bytes(image_filepath)
+        assert names["$.!BOOT"] == 0xA1
+        assert names["O.MODEC"] == 0xCD
+
+    def test_renaming_the_file_clears_its_mark(self, image_filepath):
+        _run("mv", f"{image_filepath}:$.!BOOT", "$.BOOTX")
+        _run("mv", f"{image_filepath}:$.BOOTX", "$.!BOOT")
+        names = _name_bytes(image_filepath)
+        assert names["$.!BOOT"] == ord("!")
+        assert names["O.MODEC"] == 0xCD

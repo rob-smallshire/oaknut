@@ -15,9 +15,13 @@ Acorn DFS accepts:
   red and blue text, and `&87` the one for white, so `*CAT` in MODE 7 shows
   the title in colour. DFS prints the title's bytes unaltered.
 - **Filenames whose first character has its top bit set**: `$.!BOOT` and
-  `O.MODEC` on the program disc, `$.DEMPAGE` on the fonts disc. DFS 2.26
-  ignores the bit when it matches a name, so `*EXEC !BOOT` finds the file,
-  and `*CAT` passes over such a file, so it is hidden.
+  `O.MODEC` on the program disc, `$.DEMPAGE` on the fonts disc. `*CAT`
+  passes over such a file, so it is hidden, but `*INFO`, `*TYPE` and
+  `*EXEC` find it by its plain name. The bit survives the catalogue being
+  rewritten when another file is deleted; renaming the file clears it.
+
+Both were confirmed by running the discs under DFS 0.90 and 2.26 in the
+Beebium emulator.
 
 The images are not damaged. Every file lies within the disc, none overlap,
 and the files fill it without a gap. An image of an earlier release of the

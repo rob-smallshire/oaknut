@@ -13,6 +13,7 @@ from oaknut.dfs.catalogue import (
     check_command_directory,
     check_stored_directory,
     expand_host_address,
+    read_name_field,
 )
 from oaknut.dfs.exceptions import (
     CatalogFullError,
@@ -340,7 +341,7 @@ class AcornDFSCatalogue(Catalogue):
             entry_offset = 8 + (i * 8)
 
             # Parse from sector 0 (filename + directory)
-            filename = bytes(sector0[entry_offset : entry_offset + 7]).decode("acorn").rstrip()
+            filename, name_top_bits = read_name_field(sector0[entry_offset : entry_offset + 7])
             dir_byte = sector0[entry_offset + 7]
             directory = chr(dir_byte & 0x7F)
             locked = bool(dir_byte & 0x80)
@@ -368,6 +369,7 @@ class AcornDFSCatalogue(Catalogue):
                     exec_address=exec_address,
                     length=length,
                     start_sector=start_sector,
+                    name_top_bits=name_top_bits,
                 )
             )
 
@@ -526,8 +528,7 @@ class AcornDFSCatalogue(Catalogue):
             entry_offset = 8 + (i * 8)
 
             # Write filename and directory to sector 0
-            filename_padded = entry.filename.ljust(7)
-            sector0[entry_offset : entry_offset + 7] = filename_padded.encode("acorn")
+            sector0[entry_offset : entry_offset + 7] = entry.name_field
             dir_byte = ord(entry.directory) & 0x7F
             if entry.locked:
                 dir_byte |= 0x80
@@ -854,6 +855,7 @@ class AcornDFSCatalogue(Catalogue):
                     "load_address": entry.load_address,
                     "exec_address": entry.exec_address,
                     "locked": entry.locked,
+                    "name_top_bits": entry.name_top_bits,
                 }
             )
 
@@ -871,6 +873,7 @@ class AcornDFSCatalogue(Catalogue):
                     exec_address=file_info["exec_address"],
                     length=len(file_info["data"]),
                     start_sector=next_sector,
+                    name_top_bits=file_info["name_top_bits"],
                 )
             )
             next_sector += sectors_needed
