@@ -68,14 +68,14 @@ def test_a_multi_image_command_forces_each_side_separately(name):
 
 
 def _rejected_dfs(runner: CliRunner, tmp_path: Path, name: str = "odd.ssd") -> Path:
-    """A real Acorn DFS disc with one file, whose title detection rejects."""
+    """A real Acorn DFS disc with one file, whose boot option byte detection rejects."""
     image = tmp_path / name
     runner.invoke(cli, ["create", str(image), "--title", "T"])
     host = tmp_path / "payload"
     host.write_bytes(b"data")
     runner.invoke(cli, ["put", f"{image}:$.FILE", str(host), "--meta-format", "none"])
     raw = bytearray(image.read_bytes())
-    raw[3] = 0xC1  # a top-bit title byte: not recognised as DFS
+    raw[0x106] |= 0x40  # a bit no DFS uses: not recognised as DFS
     image.write_bytes(bytes(raw))
     assert runner.invoke(cli, ["ls", str(image)]).exit_code != 0
     return image

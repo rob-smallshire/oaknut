@@ -38,11 +38,12 @@ class TestAcornDFS:
     def test_too_small(self):
         assert "too small" in _reason("acorn-dfs", b"\x00" * 256)
 
-    def test_title_byte_with_top_bit(self):
+    def test_title_byte_with_top_bit_and_no_files_to_corroborate(self):
         image = _fresh()
         image[3] = 0xC1
         assert _reason("acorn-dfs", image) == (
-            "catalogue title byte &C1 at &003 has its top bit set"
+            "title byte &C1 at &003 has its top bit set, "
+            "and there are no files to corroborate the catalogue"
         )
 
     def test_file_count_not_a_multiple_of_8(self):

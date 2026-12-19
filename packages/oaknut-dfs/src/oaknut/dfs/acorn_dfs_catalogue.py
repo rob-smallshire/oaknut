@@ -155,26 +155,22 @@ class AcornDFSCatalogue(Catalogue):
         sector1 = surface.sector_range(1, 1)
 
         # Checks 1 & 2: the 12-byte title (nine bytes from sector 0,
-        # offset 0x001, plus four from sector 1, offset 0x100). The title
-        # is 7-bit ASCII, so a top-bit-set byte is not DFS and disqualifies
-        # outright. A control character (byte <= 31) is unconventional but
-        # real — a commercial disc such as Oxford Pascal embeds a
-        # decorative form-feed, CR and LF — so it does not disqualify on
-        # its own; instead it falls back to corroborating the catalogue
+        # offset 0x001, plus four from sector 1, offset 0x100). A title is
+        # ordinarily printable 7-bit ASCII, but DFS prints whatever bytes it
+        # holds, and commercial discs use that: Oxford Pascal embeds a
+        # decorative form-feed, CR and LF, and AMX Pagemaker Plus puts
+        # teletext colour codes (&81, &84, &87) round its title. So neither
+        # a control character nor a top-bit-set byte disqualifies on its
+        # own; instead it falls back to corroborating the catalogue
         # against the real surface (Check 5b), like an implausible total.
         soft_signals: list[str] = []
         title_bytes = [(i, sector0[i]) for i in range(1, 10)]
         title_bytes += [(0x100 + i, sector1[i]) for i in range(4)]
         for offset, byte in title_bytes:
-            kind = cls._title_char_kind(byte)
-            if kind == "reject":
-                return Mismatch(
-                    f"catalogue title byte &{byte:02X} at &{offset:03X} has its top bit set"
-                )
-            if kind == "control" and not soft_signals:
-                soft_signals.append(
-                    f"title byte &{byte:02X} at &{offset:03X} is a control character"
-                )
+            oddity = cls._title_byte_oddity(byte)
+            if oddity is not None:
+                soft_signals.append(f"title byte &{byte:02X} at &{offset:03X} {oddity}")
+                break
 
         # Check 3: Offset 0x105 - bits 0,1,2 should be clear (multiple of 8)
         num_files_byte = sector1[5]
@@ -201,11 +197,11 @@ class AcornDFSCatalogue(Catalogue):
             soft_signals.append(str(defect))
 
         # Check 5b: when a soft signal is off — an implausible declared
-        # total or a control character in the title — the file table must
+        # total or an unusual byte in the title — the file table must
         # be internally consistent with the actual surface: at least one
         # file, every entry living in the data area (sector >= 2) and
         # ending within the surface. Random data almost never satisfies
-        # this on top of the count/flag/7-bit checks already passed.
+        # this on top of the count and flag checks already passed.
         if soft_signals:
             misfit = cls._file_table_misfit(surface, sector1, num_files)
             if misfit is not None:
@@ -247,21 +243,18 @@ class AcornDFSCatalogue(Catalogue):
         return evidence
 
     @staticmethod
-    def _title_char_kind(byte: int) -> str:
-        """Classify a title byte as ``"clean"``, ``"control"`` or ``"reject"``.
+    def _title_byte_oddity(byte: int) -> str | None:
+        """What is unusual about a title byte, or ``None`` if nothing is.
 
-        The title is 7-bit ASCII. A top-bit-set byte is not DFS and
-        ``"reject"``\\ s the catalogue. ``0`` (NUL padding) and printable
-        bytes (>= 32) are ``"clean"``. A control character (1–31) is
-        ``"control"``: tolerated, but only with file-table corroboration,
-        since a decorative control character in a real title is rare and
-        also resembles garbage.
+        ``0`` (NUL padding) and printable 7-bit characters are usual. Any
+        other byte is tolerated, but only with file-table corroboration,
+        since in a real title it is rare and it also resembles garbage.
         """
-        if byte & 0x80:  # Top bit set — not 7-bit ASCII, not DFS.
-            return "reject"
-        if byte == 0 or byte > 31:  # NUL padding or printable.
-            return "clean"
-        return "control"
+        if byte & 0x80:
+            return "has its top bit set"
+        if 0 < byte < 32:
+            return "is a control character"
+        return None
 
     @staticmethod
     def _file_table_misfit(surface: Surface, sector1: Sequence[int], num_files: int) -> str | None:
