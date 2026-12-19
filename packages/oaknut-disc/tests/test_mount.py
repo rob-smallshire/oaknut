@@ -3,7 +3,7 @@
 import click
 import pytest
 from oaknut.disc.mount import ResolvedMount, resolve_mount, split_selector
-from oaknut.filesystem import Mount
+from oaknut.filesystem import Mount, create_filesystem
 
 from tests.fixtures import REFERENCE_IMAGES_DIRPATH  # noqa: E402
 
@@ -308,7 +308,7 @@ class TestGeometryFromSidecar:
 
         dat = tmp_path / "image.dat"
         dat.write_bytes(b"\x00" * 256)
-        assert _geometry_from_sidecar(dat) is None
+        assert _geometry_from_sidecar(dat, create_filesystem("adfs")) is None
 
     def test_reads_dsc_when_only_dsc(self, tmp_path):
         from oaknut.disc.mount import _geometry_from_sidecar
@@ -316,7 +316,7 @@ class TestGeometryFromSidecar:
         dat = tmp_path / "image.dat"
         dat.write_bytes(b"\x00" * 256)
         dat.with_suffix(".dsc").write_bytes(self._dsc(296, 4))
-        geom = _geometry_from_sidecar(dat)
+        geom = _geometry_from_sidecar(dat, create_filesystem("adfs"))
         assert geom is not None
         assert geom.cylinders == 296
         assert geom.heads == 4
@@ -331,7 +331,7 @@ class TestGeometryFromSidecar:
         cfg = BeebScsiConfig.default()
         cfg.set_geometry(cylinders=100, heads=4, sectors_per_track=64)
         dat.with_suffix(".cfg").write_text(cfg.render())
-        geom = _geometry_from_sidecar(dat)
+        geom = _geometry_from_sidecar(dat, create_filesystem("adfs"))
         assert geom is not None
         assert geom.cylinders == 100
         assert geom.sectors_per_track == 64  # not the .dsc default of 33
@@ -347,7 +347,7 @@ class TestGeometryFromSidecar:
         cfg = BeebScsiConfig.default()
         cfg.set_geometry(cylinders=100, heads=8, sectors_per_track=64)
         dat.with_suffix(".cfg").write_text(cfg.render())
-        geom = _geometry_from_sidecar(dat)
+        geom = _geometry_from_sidecar(dat, create_filesystem("adfs"))
         assert geom is not None
         assert geom.heads == 8  # the .cfg won
         assert geom.sectors_per_track == 64
@@ -359,7 +359,7 @@ class TestGeometryFromSidecar:
         dat.write_bytes(b"\x00" * 256)
         dat.with_suffix(".cfg").write_text("Title=no geometry here\n")
         dat.with_suffix(".dsc").write_bytes(self._dsc(296, 2))
-        geom = _geometry_from_sidecar(dat)
+        geom = _geometry_from_sidecar(dat, create_filesystem("adfs"))
         assert geom is not None
         assert geom.cylinders == 296
         assert geom.heads == 2

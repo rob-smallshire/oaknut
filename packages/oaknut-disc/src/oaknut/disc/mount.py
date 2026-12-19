@@ -22,6 +22,7 @@ from pathlib import Path
 
 import click
 from oaknut.filesystem import (
+    WINCHESTER,
     Geometry,
     Identification,
     Mount,
@@ -255,7 +256,7 @@ def resolve_mount(
                 filesystem, force_geometry, proposed.geometry if proposed else None
             )
             if geometry is None:
-                geometry = _geometry_from_sidecar(outer_filepath)
+                geometry = _geometry_from_sidecar(outer_filepath, filesystem)
             if geometry is None:
                 # Forcing means "open it as this even though detection
                 # declined"; with no proposed, sidecar or explicit
@@ -290,7 +291,7 @@ def resolve_mount(
                 # The whole-image host's geometry — a hard disc records its
                 # CHS only in the .dsc sidecar, not the content. (A reserved
                 # partition reads geometry from its own on-disc structure.)
-                geometry = _geometry_from_sidecar(outer_filepath)
+                geometry = _geometry_from_sidecar(outer_filepath, filesystem)
             # The filesystem peels any leading volume designation (a DFS
             # drive) from the path, choosing the surface and — when a
             # non-zero drive disambiguates a length collision — the geometry.
@@ -448,8 +449,13 @@ def _ambiguities(force_geometry: str | None, identification) -> tuple[Geometry, 
     return identification.ambiguities
 
 
-def _geometry_from_sidecar(outer_filepath: Path) -> Geometry | None:
+def _geometry_from_sidecar(outer_filepath: Path, filesystem) -> Geometry | None:
     """The CHS geometry from an adjacent geometry sidecar, if present.
+
+    Only for a *filesystem* that uses hard discs. A sidecar is found by
+    name alone, so one beside anything else (``Games.dsc`` next to
+    ``Games.zip``) describes some other file, and believing it would have
+    a write grow this one to the size of that disc.
 
     A hard-disc image records its geometry only in a sidecar, so this is
     geometry *resolution* (a separate layer) — identification stays
@@ -458,6 +464,8 @@ def _geometry_from_sidecar(outer_filepath: Path) -> Geometry | None:
     sectors-per-track, so a ``.dsc`` beside it would report the wrong SPT.
     A malformed or missing sidecar is ignored.
     """
+    if WINCHESTER not in filesystem.geometry_grammar().kinds:
+        return None
     cfg = outer_filepath.with_suffix(".cfg")
     if cfg.is_file():
         try:
