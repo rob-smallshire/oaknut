@@ -174,8 +174,8 @@ class CataloguedSurface:
         """
         Find contiguous free space using First Fit algorithm.
 
-        First Fit searches from the beginning of the disk and returns the
-        first gap large enough to hold the file.
+        First Fit searches from the beginning of the disc and returns the
+        first gap large enough to hold the file, as Acorn DFS does.
 
         Args:
             bytes_needed: Number of bytes to allocate
@@ -188,11 +188,18 @@ class CataloguedSurface:
         """
         sectors_needed = (bytes_needed + 255) // 256
 
-        # Build used sector map
-        used_sectors = set()
-
         # Catalog sectors are always used
         catalog_end = self._catalogue.CATALOG_START_SECTOR + self._catalogue.CATALOG_NUM_SECTORS
+
+        # DFS takes the first gap that fits, walking up from the catalogue,
+        # and an empty file fits the first, however small: it starts
+        # straight after the catalogue, even on a full disc, and is
+        # catalogued below the file that starts there.
+        if sectors_needed == 0:
+            return catalog_end
+
+        # Build used sector map
+        used_sectors = set()
         for sector in range(self._catalogue.CATALOG_START_SECTOR, catalog_end):
             used_sectors.add(sector)
 
@@ -201,11 +208,20 @@ class CataloguedSurface:
             for sector in range(entry.start_sector, entry.start_sector + entry.sectors_required):
                 used_sectors.add(sector)
 
+        # An empty file occupies no sectors, but DFS finds free space by
+        # walking the catalogue, so no file may span the place where one
+        # starts: a run of free sectors ends there.
+        empty_file_starts = {
+            entry.start_sector for entry in self._catalogue.list_files() if entry.length == 0
+        }
+
         # Find first contiguous gap
         current_sector = 0
         consecutive_free = 0
 
         for sector in range(self.usable_sectors):
+            if sector in empty_file_starts:
+                consecutive_free = 0
             if sector in used_sectors:
                 consecutive_free = 0
             else:

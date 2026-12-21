@@ -200,15 +200,15 @@ class TestValidation:
         buffer[262] = 0x01  # 400 sectors: a 40-track side
         buffer[263] = 0x90
 
-        # File 1: $.TEST at sector 2
+        # File 1: $.TEST at sector 4, listed first as the higher
         buffer[8:15] = b"TEST   "
         buffer[15] = ord("$")
-        buffer[256 + 8 : 256 + 16] = bytes([0, 0, 0, 0, 100, 0, 0, 2])
+        buffer[256 + 8 : 256 + 16] = bytes([0, 0, 0, 0, 100, 0, 0, 4])
 
-        # File 2: $.TEST at sector 4 (duplicate!)
+        # File 2: $.TEST at sector 2 (duplicate!)
         buffer[16:23] = b"TEST   "
         buffer[23] = ord("$")
-        buffer[256 + 16 : 256 + 24] = bytes([0, 0, 0, 0, 100, 0, 0, 4])
+        buffer[256 + 16 : 256 + 24] = bytes([0, 0, 0, 0, 100, 0, 0, 2])
 
         dfs = DFS.from_buffer(memoryview(buffer), ACORN_DFS_40T_SINGLE_SIDED)
 
