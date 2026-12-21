@@ -22,7 +22,7 @@ classifiers = [
     "Topic :: System :: Networking",
 ]
 dependencies = [
-    "oaknut-econet-core==16.1.1",
+    "oaknut-econet-core==16.1.2",
 ]
 
 [project.optional-dependencies]

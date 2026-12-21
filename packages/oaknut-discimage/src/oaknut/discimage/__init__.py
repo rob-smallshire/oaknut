@@ -9,7 +9,7 @@ generic ``DiscFormat`` dataclass. Filesystem-specific constants
 in its own package, not here.
 """
 
-__version__ = "16.1.1"
+__version__ = "16.1.2"
 
 from oaknut.discimage.formats import (
     BYTES_PER_SECTOR,

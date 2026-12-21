@@ -23,16 +23,16 @@ classifiers = [
     "Topic :: System :: Filesystems",
 ]
 dependencies = [
-    "oaknut-file==16.1.1",
-    "oaknut-discimage==16.1.1",
-    "oaknut-filesystem==16.1.1",
-    "oaknut-adfs==16.1.1",
+    "oaknut-file==16.1.2",
+    "oaknut-discimage==16.1.2",
+    "oaknut-filesystem==16.1.2",
+    "oaknut-adfs==16.1.2",
 ]
 
 # The `cli` extra pulls the shared CLI toolkit so this package can
 # contribute the `disc afs` subcommands; the library core never imports it.
 [project.optional-dependencies]
-cli = ["oaknut-cli==16.1.1"]
+cli = ["oaknut-cli==16.1.2"]
 
 [project.urls]
 Homepage = "https://github.com/rob-smallshire/oaknut/tree/master/packages/oaknut-afs"

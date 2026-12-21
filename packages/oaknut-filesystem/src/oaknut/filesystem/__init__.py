@@ -119,7 +119,7 @@ from oaknut.filesystem.identification import (
 )
 from oaknut.filesystem.reader import ImageReader, ImageSource, reader_for
 
-__version__ = "16.1.1"
+__version__ = "16.1.2"
 
 __all__ = [
     "Aspect",

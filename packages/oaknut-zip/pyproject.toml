@@ -22,9 +22,9 @@ classifiers = [
 dependencies = [
     "click>=8.0",
     "asyoulikeit>=1.5.1",
-    "oaknut-cli==16.1.1",
-    "oaknut-file==16.1.1",
-    "oaknut-filesystem==16.1.1",
+    "oaknut-cli==16.1.2",
+    "oaknut-file==16.1.2",
+    "oaknut-filesystem==16.1.2",
 ]
 
 [project.urls]
