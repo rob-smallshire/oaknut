@@ -1,7 +1,7 @@
 """Abstract base class for disk catalogs and related data structures."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
@@ -154,6 +154,34 @@ class FileEntry:
     def sectors_required(self) -> int:
         """Calculate number of sectors needed for file."""
         return (self.length + 255) // 256
+
+
+def catalogue_order(files: Iterable[FileEntry]) -> list[FileEntry]:
+    """*files* in the order an Acorn DFS catalogue keeps them.
+
+    Descending by start sector, so that DFS can find the free space by
+    walking the catalogue, taking the gap between each file's end and the
+    start of the entry above. An empty file has a start sector but no
+    sectors, so where one starts as another file does it goes below that
+    file: above it, it would make the gap after that file negative.
+    """
+    return sorted(files, key=lambda f: (f.start_sector, f.sectors_required), reverse=True)
+
+
+def misordered(files: Sequence[FileEntry]) -> tuple[FileEntry, FileEntry] | None:
+    """The first entry of *files*, in slot order, that starts before the one below ends.
+
+    Returned with the entry below it, or ``None`` if the catalogue is in
+    an order DFS can walk.
+    """
+    for upper, lower in zip(files, files[1:]):
+        upper_end = upper.start_sector + upper.sectors_required
+        lower_end = lower.start_sector + lower.sectors_required
+        overlap = upper.start_sector < lower_end and lower.start_sector < upper_end
+        # Files sharing sectors are a different defect, which order cannot mend.
+        if upper.start_sector < lower_end and not overlap:
+            return upper, lower
+    return None
 
 
 @dataclass(frozen=True)

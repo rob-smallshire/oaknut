@@ -10,9 +10,11 @@ from oaknut.dfs.catalogue import (
     FileEntry,
     Mismatch,
     ParsedFilename,
+    catalogue_order,
     check_command_directory,
     check_stored_directory,
     expand_host_address,
+    misordered,
     read_name_field,
 )
 from oaknut.dfs.exceptions import (
@@ -524,7 +526,7 @@ class AcornDFSCatalogue(Catalogue):
         sector1[0:4] = title_part2.encode("acorn")
 
         # Write each file entry, highest start sector first.
-        for i, entry in enumerate(sorted(files, key=lambda f: f.start_sector, reverse=True)):
+        for i, entry in enumerate(catalogue_order(files)):
             entry_offset = 8 + (i * 8)
 
             # Write filename and directory to sector 0
@@ -802,6 +804,19 @@ class AcornDFSCatalogue(Catalogue):
         duplicates = [name for name in set(names) if names.count(name) > 1]
         if duplicates:
             errors.append(DFSValidationError(f"Duplicate filenames: {', '.join(duplicates)}"))
+
+        pair = misordered(files)
+        if pair is not None:
+            upper, lower = pair
+            defect = DFSValidationError(
+                f"Catalogue out of order: {upper.path} is listed above {lower.path}, "
+                f"which ends after {upper.filename} starts, so DFS could save a file over them"
+            )
+            defect.fix = Fix(
+                "put the catalogue in order of start sector",
+                lambda: self._rebuild_catalog(self.list_files()),
+            )
+            errors.append(defect)
 
         return errors
 

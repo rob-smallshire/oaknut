@@ -143,3 +143,33 @@ def test_describe_filesystem_lists_the_adfs_repairs(runner):
     result = runner.invoke(cli, ["describe-filesystem", "adfs"])
     assert "Repairs:" in result.output
     assert "check byte" in result.output
+
+
+def test_repair_puts_an_empty_file_below_a_file_starting_where_it_does(runner, tmp_path):
+    """As older oaknut catalogued it, so that DFS would save over the files above."""
+    image = tmp_path / "empty.ssd"
+    assert runner.invoke(cli, ["create", str(image)]).exit_code == 0
+    payload, empty = tmp_path / "payload", tmp_path / "empty"
+    payload.write_bytes(b"x" * 100)
+    empty.write_bytes(b"")
+    for name, host in (("A", payload), ("EMPTY", empty), ("B", payload)):
+        result = runner.invoke(
+            cli, ["put", f"{image}:$.{name}", str(host), "--meta-format", "none"]
+        )
+        assert result.exit_code == 0, result.output
+    # EMPTY and A both start at sector 2; put EMPTY above A.
+    raw = bytearray(image.read_bytes())
+    for base in (0, 0x100):
+        a_slot, empty_slot = slice(base + 16, base + 24), slice(base + 24, base + 32)
+        raw[a_slot], raw[empty_slot] = raw[empty_slot], raw[a_slot]
+    image.write_bytes(bytes(raw))
+
+    result = runner.invoke(cli, ["validate", str(image)])
+    assert result.exit_code == int(ExitCode.DATA_ERR)
+    assert "Catalogue out of order: $.EMPTY is listed above $.A" in result.output
+    result = runner.invoke(cli, ["repair", str(image)])
+    assert result.exit_code == 0, result.output
+    assert "put the catalogue in order of start sector" in result.output
+    assert runner.invoke(cli, ["validate", str(image)]).exit_code == 0
+    for name in "AB":
+        assert runner.invoke(cli, ["cat", f"{image}:$.{name}"]).stdout_bytes == b"x" * 100
